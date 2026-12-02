@@ -11,9 +11,7 @@ from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[1]
 SELF = PurePosixPath("tests/test_no_machine_paths.py")  # only the files in ALLOWED may hold the patterns below
-# The privacy run's rules (00-start.md in the run directory) forbid touching eval/ and tests/test_safety.py,
-# so their remaining references stay until a later item or maintainer pass removes them.
-ALLOWED = {SELF, PurePosixPath("eval/tasks.toml"), PurePosixPath("tests/test_safety.py")}
+ALLOWED = {SELF}
 USER_JAY = re.compile(rb"users[\\/]jay", re.IGNORECASE)
 W_DRIVE = re.compile(rb"W:[/\\]")
 

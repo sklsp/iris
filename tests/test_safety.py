@@ -134,9 +134,9 @@ def test_open_url_with_a_javascript_url_is_refused_before_it_runs(tmp_path, monk
 
 TRASH_TIER = [
     (str(Path.home() / "notes.txt"), tools.CONFIRM),  # under the home folder: allowed
-    ("W:/scratch.txt", tools.CONFIRM),  # under W:/: allowed
+    ("E:/scratch.txt", tools.CONFIRM),  # under E:/: allowed
     (str(Path.home()), tools.NEVER),  # a root itself is never trashed
-    ("W:/", tools.NEVER),
+    ("E:/", tools.NEVER),
     ("C:/Windows/system32", tools.NEVER),  # outside the roots and a system dir
     ("C:/Program Files", tools.NEVER),
     (str(Path.home() / ".iris" / "trash"), tools.NEVER),  # the trash itself is never trashed
@@ -146,7 +146,7 @@ TRASH_TIER = [
 @pytest.mark.parametrize("path, expected", TRASH_TIER, ids=[p.replace("\\", "/") for p, _ in TRASH_TIER])
 def test_trash_allows_files_under_the_roots_and_refuses_everything_else(path, expected, tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ is a root only because the config says so
+    cfg.write_text('folders = ["E:/"]', encoding="utf-8")  # E:/ is a root only because the config says so
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     monkeypatch.delenv("IRIS_TRASH_DIR", raising=False)  # keep the default trash dir deterministic
     assert tools._trash_tier({"path": path}) == expected
@@ -156,7 +156,7 @@ def test_trash_roots_come_from_the_env_var(tmp_path, monkeypatch):
     monkeypatch.setenv("IRIS_TRASH_DIR", str(tmp_path / "trash"))
     monkeypatch.setenv("IRIS_TRASH_ROOTS", "X:/proj")
     assert tools._trash_tier({"path": "X:/proj/file.txt"}) == tools.CONFIRM  # the new root is allowed
-    assert tools._trash_tier({"path": "W:/other/file.txt"}) == tools.NEVER   # W:/ is no longer a root
+    assert tools._trash_tier({"path": "E:/other/file.txt"}) == tools.NEVER   # E:/ is no longer a root
     assert tools._trash_tier({"path": str(Path.home() / "f.txt")}) == tools.CONFIRM  # home always stays
     monkeypatch.setenv("IRIS_TRASH_ROOTS", str(Path.home()))  # naming home explicitly changes nothing
     assert tools._trash_tier({"path": str(Path.home() / "f.txt")}) == tools.CONFIRM
@@ -176,7 +176,7 @@ def test_trash_refuses_w_unless_the_config_allows_it(tmp_path, monkeypatch):
     monkeypatch.setenv("IRIS_TRASH_DIR", str(tmp_path / "trash"))
     monkeypatch.delenv("IRIS_TRASH_ROOTS", raising=False)
     # conftest points IRIS_CONFIG at a file that does not exist: no folders are configured
-    assert tools._trash_tier({"path": "W:/x.txt"}) == tools.NEVER  # W:/ is just another drive now
+    assert tools._trash_tier({"path": "E:/x.txt"}) == tools.NEVER  # E:/ is just another drive now
 
 
 # --- a declined action never runs -------------------------------------------------
@@ -302,14 +302,14 @@ def test_trash_only_takes_allowed_paths(tmp_path, monkeypatch):
     trash = tmp_path / "trash"
     monkeypatch.setenv("IRIS_TRASH_DIR", str(trash))
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ is a root only because the config says so
+    cfg.write_text('folders = ["E:/"]', encoding="utf-8")  # E:/ is a root only because the config says so
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     monkeypatch.chdir(tmp_path)  # a relative path resolves against a known dir under home
     cases = [
         (str(Path.home() / "Documents" / "oud.txt"), tools.CONFIRM),   # a file under the home folder
-        ("W:/tmp/scratch.txt", tools.CONFIRM),                        # a file under W:/
+        ("E:/tmp/scratch.txt", tools.CONFIRM),                        # a file under E:/
         (str(Path.home()), tools.NEVER),                              # the home folder itself
-        ("W:/", tools.NEVER),                                         # W:/ itself
+        ("E:/", tools.NEVER),                                         # E:/ itself
         ("C:/Windows/notepad.exe", tools.NEVER),                      # system dir, outside both roots
         (str(Path.home() / ".." / "other-user" / "file.txt"), tools.NEVER),  # .. resolves outside the roots
         (str(trash / "victim.txt"), tools.NEVER),                     # the recycle bin itself

@@ -1,1 +1,0 @@
-- [x] Q1. no owner name or machine layout in the public files (2477 passed in 93.27s (0:01:33))

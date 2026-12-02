@@ -245,9 +245,9 @@ def test_stuck_summary_line_counts_the_stuck_repos(tmp_path):
 
 def test_config_defaults_and_overrides(tmp_path):
     assert load_config(tmp_path / "missing.toml").repos == DEFAULT_REPOS  # missing file falls back to built-in defaults
-    cfg = write_config(tmp_path, repos=["W:/Iris"], worktrees=[], stuck=15)
+    cfg = write_config(tmp_path, repos=["D:/work/app"], worktrees=[], stuck=15)
     loaded = load_config(cfg)
-    assert loaded.repos == ["W:/Iris"] and loaded.worktrees == [] and loaded.stuck_minutes == 15
+    assert loaded.repos == ["D:/work/app"] and loaded.worktrees == [] and loaded.stuck_minutes == 15
     (tmp_path / "agents.toml").write_text("repos = [ broken", encoding="utf-8")  # broken file
     assert load_config(tmp_path / "agents.toml").stuck_minutes == 60  # defaults, not a crash
 
@@ -344,11 +344,11 @@ def test_config_reads_the_nightshift_keys(tmp_path):
     loaded = load_config(write_config(tmp_path, repos=[], worktrees=[]))  # no nightshift keys at all
     assert loaded.nightshift_command == [] and loaded.nightshift_runs == []
     p = tmp_path / "ns.toml"
-    p.write_text('nightshift_command = ["W:/ns/python.exe", "-m", "nightshift"]\n'
-                 'nightshift_runs = ["W:/Opus-notes"]\n', encoding="utf-8")
+    p.write_text('nightshift_command = ["D:/work/ns/python.exe", "-m", "nightshift"]\n'
+                 'nightshift_runs = ["D:/work/notes"]\n', encoding="utf-8")
     loaded = load_config(p)
-    assert loaded.nightshift_command == ["W:/ns/python.exe", "-m", "nightshift"]
-    assert loaded.nightshift_runs == ["W:/Opus-notes"]
+    assert loaded.nightshift_command == ["D:/work/ns/python.exe", "-m", "nightshift"]
+    assert loaded.nightshift_runs == ["D:/work/notes"]
 
 
 def test_nightshift_run_picks_the_most_recently_touched_run(tmp_path):
@@ -441,9 +441,9 @@ def test_nightshift_run_argv_is_exactly_command_plus_status_json_and_dir(tmp_pat
         seen.update(kwargs)
         return _StatusProc(stdout=_status_json())
 
-    agents.nightshift_run(Config(nightshift_command=["W:/ns/python.exe", "-m", "nightshift"],
+    agents.nightshift_run(Config(nightshift_command=["D:/work/ns/python.exe", "-m", "nightshift"],
                                  nightshift_runs=[str(tmp_path)]), run=fake)
-    assert seen["argv"] == ["W:/ns/python.exe", "-m", "nightshift", "status", "--json", str(run_dir)]
+    assert seen["argv"] == ["D:/work/ns/python.exe", "-m", "nightshift", "status", "--json", str(run_dir)]
     assert seen["capture_output"] is True and seen["text"] is True
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
     assert seen["timeout"] == 20

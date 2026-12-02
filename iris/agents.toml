@@ -5,9 +5,9 @@
 # repos     explicit repo roots, for example ["C:/code/my-app", "D:/work/api"]
 # worktrees roots that contain Cline worktrees: each <hash>/<project> that is a git repo is added,
 #           so a new worktree shows up in the status without editing this file (default ~/.cline/worktrees)
-# nightshift_command  how to call nightshift, for example ["W:/nightshift/.venv/Scripts/python.exe", "-m", "nightshift"];
+# nightshift_command  how to call nightshift, for example ["D:/work/ns/.venv/Scripts/python.exe", "-m", "nightshift"];
 #                     empty = the active-run glance is off (the default)
-# nightshift_runs     folders that hold run dirs (a run dir has a run.toml), for example ["W:/Opus-notes"]
+# nightshift_runs     folders that hold run dirs (a run dir has a run.toml), for example ["D:/work/notes"]
 
 repos = []
 

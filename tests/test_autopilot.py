@@ -172,25 +172,25 @@ def test_cline_accessors_default_and_read_the_env_when_called(monkeypatch):
     assert cline_model() == "qwen3.8-27b"
     assert cline_cwd() == str(Path.home())
     cfg = Path(os.environ["IRIS_CONFIG"])
-    cfg.write_text('cline_cli = "W:/Cline/cline-cli.exe"\ncline_cwd = "W:/Iris"\n', encoding="utf-8")
-    assert (cline_cli(), cline_cwd()) == ("W:/Cline/cline-cli.exe", "W:/Iris")
+    cfg.write_text('cline_cli = "D:/work/cli/cline-cli.exe"\ncline_cwd = "D:/work/app"\n', encoding="utf-8")
+    assert (cline_cli(), cline_cwd()) == ("D:/work/cli/cline-cli.exe", "D:/work/app")
     monkeypatch.setenv("IRIS_CLINE_CLI", "D:/tools/cline.exe")
     monkeypatch.setenv("IRIS_CLINE_PROVIDER", "openrouter")
     monkeypatch.setenv("IRIS_CLINE_MODEL", "gpt-5.2")
-    monkeypatch.setenv("IRIS_CLINE_CWD", "W:/Other")
+    monkeypatch.setenv("IRIS_CLINE_CWD", "D:/work/other")
     assert cline_cli() == "D:/tools/cline.exe"  # read when called, not at import
     assert cline_provider() == "openrouter"
     assert cline_model() == "gpt-5.2"
-    assert cline_cwd() == "W:/Other"
+    assert cline_cwd() == "D:/work/other"
 
 
 def test_cline_command_is_the_exact_argv(monkeypatch):
     _clear_cli_env(monkeypatch)
-    assert cline_command("fix the bug", "W:/Iris") == [
+    assert cline_command("fix the bug", "D:/work/app") == [
         "cline",
         "-z",
         "-c",
-        "W:/Iris",
+        "D:/work/app",
         "-P",
         "lmstudio",
         "-m",
@@ -203,11 +203,11 @@ def test_cline_command_uses_the_env(monkeypatch):
     monkeypatch.setenv("IRIS_CLINE_CLI", "D:/tools/cline.exe")
     monkeypatch.setenv("IRIS_CLINE_PROVIDER", "openrouter")
     monkeypatch.setenv("IRIS_CLINE_MODEL", "gpt-5.2")
-    assert cline_command("go", "W:/Other") == [
+    assert cline_command("go", "D:/work/other") == [
         "D:/tools/cline.exe",
         "-z",
         "-c",
-        "W:/Other",
+        "D:/work/other",
         "-P",
         "openrouter",
         "-m",
@@ -220,14 +220,14 @@ def test_cline_command_rejects_empty_or_blank_text(monkeypatch):
     _clear_cli_env(monkeypatch)
     for text in ("", "   ", "\n\t  "):
         with pytest.raises(ValueError) as exc:
-            cline_command(text, "W:/Iris")
+            cline_command(text, "D:/work/app")
         assert str(exc.value) == "empty prompt"
 
 
 def test_cline_command_keeps_a_multiline_text_as_one_item(monkeypatch):
     _clear_cli_env(monkeypatch)
     text = "first line\nsecond line"
-    argv = cline_command(text, "W:/Iris")
+    argv = cline_command(text, "D:/work/app")
     assert len(argv) == 9
     assert argv[-1] == text
 
@@ -238,7 +238,7 @@ def test_cline_command_refuses_cmd_and_bat_cli(monkeypatch, cli):
     _clear_cli_env(monkeypatch)
     monkeypatch.setenv("IRIS_CLINE_CLI", cli)
     with pytest.raises(LookupError) as exc:
-        cline_command("fix & del /q *", "W:/Iris")
+        cline_command("fix & del /q *", "D:/work/app")
     assert str(exc.value) == (
         "cline_cli points at a .cmd or .bat file, which would pass the prompt through cmd.exe; "
         "set cline_cli to Cline's .exe, or to node plus Cline's script"
@@ -248,12 +248,12 @@ def test_cline_command_refuses_cmd_and_bat_cli(monkeypatch, cli):
 def test_cline_command_still_builds_the_argv_for_exe_and_bare_names(monkeypatch):
     _clear_cli_env(monkeypatch)
     monkeypatch.setenv("IRIS_CLINE_CLI", "C:/x/cline.exe")
-    assert cline_command("go", "W:/Iris") == [
-        "C:/x/cline.exe", "-z", "-c", "W:/Iris", "-P", "lmstudio", "-m", "qwen3.8-27b", "go",
+    assert cline_command("go", "D:/work/app") == [
+        "C:/x/cline.exe", "-z", "-c", "D:/work/app", "-P", "lmstudio", "-m", "qwen3.8-27b", "go",
     ]
     monkeypatch.delenv("IRIS_CLINE_CLI")
-    assert cline_command("fix the bug", "W:/Iris") == [
-        "cline", "-z", "-c", "W:/Iris", "-P", "lmstudio", "-m", "qwen3.8-27b", "fix the bug",
+    assert cline_command("fix the bug", "D:/work/app") == [
+        "cline", "-z", "-c", "D:/work/app", "-P", "lmstudio", "-m", "qwen3.8-27b", "fix the bug",
     ]
 
 
@@ -336,7 +336,7 @@ def test_dispatch_decodes_cli_output_as_utf8(monkeypatch):
         calls.append((argv, kwargs))
         return SimpleNamespace(stderr="")
 
-    out = _dispatch("fix the bug", "W:/Iris", run=fake_run)
+    out = _dispatch("fix the bug", "D:/work/app", run=fake_run)
     assert out == ""  # empty stderr means nothing to report
     argv, kwargs = calls[0]
     assert argv[-1] == "fix the bug"  # the prompt stays one argv item
@@ -368,8 +368,8 @@ def test_start_in_hub_success_with_timeout_text_on_stderr(monkeypatch):
     def fake_run(argv, **kwargs):
         return SimpleNamespace(stdout="", stderr="hub timed out after 120s\n", returncode=0)
 
-    out = start_in_hub("fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW)
-    assert out == "started Cline session abc in W:/Iris"
+    out = start_in_hub("fix the bug", "D:/work/app", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW)
+    assert out == "started Cline session abc in D:/work/app"
 
 
 def test_start_in_hub_success_after_timeout(monkeypatch):
@@ -381,8 +381,8 @@ def test_start_in_hub_success_after_timeout(monkeypatch):
     def fake_run(argv, **kwargs):
         raise subprocess.TimeoutExpired(cmd=argv, timeout=120)
 
-    out = start_in_hub("fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW)
-    assert out == "started Cline session abc in W:/Iris"
+    out = start_in_hub("fix the bug", "D:/work/app", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW)
+    assert out == "started Cline session abc in D:/work/app"
 
 
 def test_start_in_hub_ignores_a_session_started_before_the_window(monkeypatch):
@@ -397,7 +397,12 @@ def test_start_in_hub_ignores_a_session_started_before_the_window(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug",
+            "D:/work/app",
+            run=fake_run,
+            sessions=lambda: sessions,
+            now=lambda: HUB_NOW,
+            sleep=lambda s: None,
         )
     assert str(exc.value) == "Cline did not start a session after two tries: hub timed out after 120s"
 
@@ -413,7 +418,12 @@ def test_start_in_hub_ignores_a_session_with_another_prompt(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug",
+            "D:/work/app",
+            run=fake_run,
+            sessions=lambda: sessions,
+            now=lambda: HUB_NOW,
+            sleep=lambda s: None,
         )
     assert str(exc.value) == "Cline did not start a session after two tries: hub timed out after 120s"
 
@@ -429,7 +439,12 @@ def test_start_in_hub_ignores_a_session_from_another_source(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug",
+            "D:/work/app",
+            run=fake_run,
+            sessions=lambda: sessions,
+            now=lambda: HUB_NOW,
+            sleep=lambda s: None,
         )
     assert str(exc.value) == "Cline did not start a session after two tries: hub timed out after 120s"
 
@@ -441,7 +456,7 @@ def test_start_in_hub_missing_cli_raises_lookup_error(monkeypatch):
         raise FileNotFoundError("no such file")
 
     with pytest.raises(LookupError) as exc:
-        start_in_hub("fix the bug", "W:/Iris", run=fake_run, sessions=list, now=lambda: HUB_NOW)
+        start_in_hub("fix the bug", "D:/work/app", run=fake_run, sessions=list, now=lambda: HUB_NOW)
     assert str(exc.value) == "Cline CLI not found at cline"
 
 
@@ -453,7 +468,7 @@ def test_start_in_hub_error_carries_the_last_stderr_line(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug", "D:/work/app", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
         )
     assert str(exc.value) == "Cline did not start a session after two tries: hub timed out after 120s"
 
@@ -466,7 +481,7 @@ def test_start_in_hub_error_says_no_output_when_stderr_is_empty(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug", "D:/work/app", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
         )
     assert str(exc.value) == "Cline did not start a session after two tries: no output"
 
@@ -483,12 +498,12 @@ def test_start_in_hub_defaults_to_cline_sessions_and_the_clock(monkeypatch):
         if argv[1] == "history":  # cline_sessions' call
             return SimpleNamespace(stdout=history)
         assert argv == [
-            "cline", "-z", "-c", "W:/Iris", "-P", "lmstudio", "-m", "qwen3.8-27b", "fix the bug"
+            "cline", "-z", "-c", "D:/work/app", "-P", "lmstudio", "-m", "qwen3.8-27b", "fix the bug"
         ]
         return SimpleNamespace(stdout="", stderr="hub timed out after 120s\n", returncode=0)
 
-    out = start_in_hub("fix the bug", "W:/Iris", run=fake_run)
-    assert out == "started Cline session abc in W:/Iris"
+    out = start_in_hub("fix the bug", "D:/work/app", run=fake_run)
+    assert out == "started Cline session abc in D:/work/app"
 
 
 def test_start_in_hub_finds_the_session_on_the_first_check_without_sleeping(monkeypatch):
@@ -506,9 +521,9 @@ def test_start_in_hub_finds_the_session_on_the_first_check_without_sleeping(monk
         sleeps.append(seconds)
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW, sleep=fake_sleep
+        "fix the bug", "D:/work/app", run=fake_run, sessions=lambda: sessions, now=lambda: HUB_NOW, sleep=fake_sleep
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert sleeps == []  # found on the first check: no wait at all
 
 
@@ -534,9 +549,9 @@ def test_start_in_hub_finds_a_late_session_on_the_third_check(monkeypatch):
         sleeps.append(seconds)
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=late_sessions, now=lambda: HUB_NOW, sleep=fake_sleep
+        "fix the bug", "D:/work/app", run=fake_run, sessions=late_sessions, now=lambda: HUB_NOW, sleep=fake_sleep
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert seen == 3  # two empty checks before the third finds it
     assert sleeps == [3, 3]  # a 3-second wait between checks, never before the first
 
@@ -557,7 +572,7 @@ def test_start_in_hub_gives_up_after_the_polls(monkeypatch):
         sleeps.append(seconds)
 
     with pytest.raises(RuntimeError) as exc:
-        start_in_hub("fix the bug", "W:/Iris", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=fake_sleep)
+        start_in_hub("fix the bug", "D:/work/app", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=fake_sleep)
     assert str(exc.value) == "Cline did not start a session after two tries: hub timed out after 120s"
     assert calls == 2  # one retry after the first polls found nothing
     assert sleeps == [3, 3, 3, 3, 3, 3, 3, 3]  # five checks per dispatch, four waits between them
@@ -584,9 +599,9 @@ def test_start_in_hub_a_late_first_session_needs_no_second_dispatch(monkeypatch)
         return [] if seen < 3 else sessions  # the session appears in the history a few seconds late
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=late_sessions, now=lambda: HUB_NOW, sleep=lambda s: None
+        "fix the bug", "D:/work/app", run=fake_run, sessions=late_sessions, now=lambda: HUB_NOW, sleep=lambda s: None
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert calls == 1  # found within the first polls: no second dispatch
 
 
@@ -615,9 +630,9 @@ def test_start_in_hub_retries_the_dispatch_once_when_the_first_is_lost(monkeypat
         return [] if calls < 2 else sessions  # nothing in the history until the second dispatch happens
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=late_sessions, now=late_now, sleep=lambda s: None
+        "fix the bug", "D:/work/app", run=fake_run, sessions=late_sessions, now=late_now, sleep=lambda s: None
     )
-    assert out == "started Cline session abc in W:/Iris"  # found by the retry, matched against the original t0
+    assert out == "started Cline session abc in D:/work/app"  # found by the retry, matched against the original t0
     assert calls == 2
 
 
@@ -639,9 +654,9 @@ def test_start_in_hub_retries_when_round_one_read_but_found_nothing(monkeypatch)
         return [] if calls < 2 else sessions
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=empty_then_found, now=lambda: HUB_NOW, sleep=lambda s: None
+        "fix the bug", "D:/work/app", run=fake_run, sessions=empty_then_found, now=lambda: HUB_NOW, sleep=lambda s: None
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert calls == 2  # a successful empty read allows exactly one retry dispatch
 
 
@@ -657,7 +672,7 @@ def test_start_in_hub_a_blind_first_round_never_retries(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=lambda: None, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug", "D:/work/app", run=fake_run, sessions=lambda: None, now=lambda: HUB_NOW, sleep=lambda s: None
         )
     message = str(exc.value)
     assert message == "could not read the Cline history; not retrying, so a session may have started: check Cline"
@@ -676,7 +691,7 @@ def test_start_in_hub_missing_cli_raises_lookup_error_without_a_retry(monkeypatc
 
     with pytest.raises(LookupError) as exc:
         start_in_hub(
-            "fix the bug", "W:/Iris", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
+            "fix the bug", "D:/work/app", run=fake_run, sessions=list, now=lambda: HUB_NOW, sleep=lambda s: None
         )
     assert str(exc.value) == "Cline CLI not found at cline"
     assert calls == 1
@@ -704,9 +719,9 @@ def test_start_in_hub_first_round_success_does_not_reread_the_history(monkeypatc
         sleeps.append(seconds)
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=counting_sessions, now=lambda: HUB_NOW, sleep=fake_sleep
+        "fix the bug", "D:/work/app", run=fake_run, sessions=counting_sessions, now=lambda: HUB_NOW, sleep=fake_sleep
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert reads == 1   # found on the first check; no extra read of the history
     assert sleeps == []
 
@@ -738,9 +753,9 @@ def test_start_in_hub_retry_with_one_session_says_nothing(monkeypatch):
         sleeps.append(seconds)
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=empty_then_found, now=lambda: HUB_NOW, sleep=fake_sleep
+        "fix the bug", "D:/work/app", run=fake_run, sessions=empty_then_found, now=lambda: HUB_NOW, sleep=fake_sleep
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
     assert reads == 7   # five of round one plus the first of round two, and exactly one extra read after that
     assert sleeps[-1] == 3   # the wait before the extra read
 
@@ -771,10 +786,10 @@ def test_start_in_hub_retry_with_two_sessions_warns_about_the_double_start(monke
         return first if reads <= 6 else both
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=empty_then_first_then_both, now=lambda: HUB_NOW,
+        "fix the bug", "D:/work/app", run=fake_run, sessions=empty_then_first_then_both, now=lambda: HUB_NOW,
         sleep=lambda s: None,
     )
-    assert out == ("started Cline session abc in W:/Iris; warning: 2 sessions started for this prompt, "
+    assert out == ("started Cline session abc in D:/work/app; warning: 2 sessions started for this prompt, "
                    "stop the extra one in Cline")
 
 
@@ -802,10 +817,10 @@ def test_start_in_hub_retry_with_an_unreadable_extra_read_says_nothing(monkeypat
         return sessions if reads <= 6 else None
 
     out = start_in_hub(
-        "fix the bug", "W:/Iris", run=fake_run, sessions=empty_then_found_then_none, now=lambda: HUB_NOW,
+        "fix the bug", "D:/work/app", run=fake_run, sessions=empty_then_found_then_none, now=lambda: HUB_NOW,
         sleep=lambda s: None,
     )
-    assert out == "started Cline session abc in W:/Iris"
+    assert out == "started Cline session abc in D:/work/app"
 
 
 def test_count_started_ignores_old_sessions_and_other_prompts():
@@ -841,7 +856,7 @@ def test_cline_start_starts_the_oldest_prompt_in_the_hub_and_shrinks_the_queue(t
     _clear_cli_env(monkeypatch)
     path = _queue_file(tmp_path)
     monkeypatch.setenv("IRIS_QUEUE", str(path))
-    monkeypatch.setenv("IRIS_CLINE_CWD", "W:/Iris")
+    monkeypatch.setenv("IRIS_CLINE_CWD", "D:/work/app")
     started: list[tuple[str, str]] = []
 
     def fake_start(text: str, cwd: str) -> str:
@@ -849,8 +864,8 @@ def test_cline_start_starts_the_oldest_prompt_in_the_hub_and_shrinks_the_queue(t
         return f"started Cline session abc in {cwd}"
 
     monkeypatch.setattr(autopilot, "start_in_hub", fake_start)
-    assert cline_start("cline") == "started Cline session abc in W:/Iris"
-    assert started == [("first prompt", "W:/Iris")]  # the oldest waiting prompt was started in cline_cwd()
+    assert cline_start("cline") == "started Cline session abc in D:/work/app"
+    assert started == [("first prompt", "D:/work/app")]  # the oldest waiting prompt was started in cline_cwd()
     assert _waiting(path) == ["second prompt"]  # the queue shrank by exactly one
 
 
@@ -911,7 +926,7 @@ def test_cline_start_falls_back_to_cline_cwd_for_the_hub(tmp_path, monkeypatch):
 
     path = _queue_file(tmp_path)
     monkeypatch.setenv("IRIS_QUEUE", str(path))
-    monkeypatch.setattr(autopilot, "cline_cwd", lambda: "W:/Fallback")
+    monkeypatch.setattr(autopilot, "cline_cwd", lambda: "D:/work/fallback")
     seen: list[str] = []
 
     def fake_start(text: str, cwd: str) -> str:
@@ -919,8 +934,8 @@ def test_cline_start_falls_back_to_cline_cwd_for_the_hub(tmp_path, monkeypatch):
         return f"started Cline session abc in {cwd}"
 
     monkeypatch.setattr(autopilot, "start_in_hub", fake_start)
-    assert cline_start("cline") == "started Cline session abc in W:/Fallback"
-    assert seen == ["W:/Fallback"]  # no repo given: the hub starts in cline_cwd()
+    assert cline_start("cline") == "started Cline session abc in D:/work/fallback"
+    assert seen == ["D:/work/fallback"]  # no repo given: the hub starts in cline_cwd()
 
 
 def test_cline_start_refuses_when_the_repo_run_is_not_done(tmp_path, monkeypatch):

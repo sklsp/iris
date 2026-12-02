@@ -8,7 +8,7 @@ The work is in the pull request "Iris 1.0.0" from `v1` into `main`. Do not merge
 
 ## 1. Get the branch
 
-- [ ] In `W:\Iris`, with nothing uncommitted:
+- [ ] In `D:\work\app`, with nothing uncommitted:
 
 ```bash
 git fetch origin

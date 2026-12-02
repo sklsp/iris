@@ -417,7 +417,7 @@ Safety tests (tests/test_safety.py):
 - argument escalation pinned as tables: click, type_text, press_keys and trash_file, with Dutch and English never-words, mixed case and mid-word cases
 - a declined confirm action never runs; a never action is refused without even asking
 - screen text comes back wrapped in <untrusted_data> and cannot change a tier (injection replayed)
-- trash only takes paths under the home or W:/ roots, with .. escapes and self-exclusion covered
+- trash only takes paths under the home or D:/ roots, with .. escapes and self-exclusion covered
 - every tool call is journaled with its outcome; unknown tools are not journaled (gap noted in IDEAS.md)
 
 Docs:

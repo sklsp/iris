@@ -1118,10 +1118,10 @@ def _recent():
 
 
 def sess_row(sid="s1", *, ended=None, status="completed", pid=4242, model="qwen3.8-27b",
-             provider="lmstudio", cwd=r"W:\work\proj", subagent=0, parent=None,
+             provider="lmstudio", cwd=r"D:\work\proj", subagent=0, parent=None,
              updated="2026-10-06T12:00:00"):
     return (sid, "cli", pid, "2026-10-06T11:00:00", ended, 0 if ended else None, status,
-            1, provider, model, cwd, r"W:\work", subagent, parent, updated)
+            1, provider, model, cwd, r"D:\work", subagent, parent, updated)
 
 
 def alive_pids(monkeypatch, pids):
@@ -1176,7 +1176,7 @@ def test_missing_db_file_means_no_sessions(tmp_path):
 
 
 def test_session_row_shows_folder_model_provider_and_age(tmp_path, monkeypatch):
-    db = make_sessions_db(tmp_path / "s.db", [sess_row(cwd=r"W:\work\proj", model="m9", provider="anthropic")])
+    db = make_sessions_db(tmp_path / "s.db", [sess_row(cwd=r"D:\work\proj", model="m9", provider="anthropic")])
     alive_pids(monkeypatch, set())
     now = d._parse_ts("2026-10-06T12:05:00")   # five minutes after updated_at
     r = d.session_rows(db, now=now)[0]

@@ -275,14 +275,14 @@ def test_trash_refuses_paths_outside_home_config_folders_and_system_dirs(tmp_pat
     from iris.tools import CONFIRM, NEVER, TOOLS
 
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ is a root only because the config says so
+    cfg.write_text('folders = ["D:/work"]', encoding="utf-8")  # D:/work is a root only because the config says so
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     t = TOOLS["trash_file"]
     for bad in ("C:/Windows/System32/drivers", "C:/Program Files/LM Studio", "C:/ProgramData",
-                str(Path.home()), "W:/", "D:/anything.txt", str(Path.home() / ".iris" / "trash" / "x")):
+                str(Path.home()), "D:/work", "D:/anything.txt", str(Path.home() / ".iris" / "trash" / "x")):
         assert t.tier_of({"path": bad}) == NEVER, bad
     assert t.tier_of({"path": str(Path.home() / "Documents" / "notes.txt")}) == CONFIRM
-    assert t.tier_of({"path": "W:/Iris/scratch.txt"}) == CONFIRM
+    assert t.tier_of({"path": "D:/work/app/scratch.txt"}) == CONFIRM
 
 
 # --- gpu_guard -----------------------------------------------------------------

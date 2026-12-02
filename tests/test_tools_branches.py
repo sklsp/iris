@@ -29,8 +29,8 @@ def test_cline_start_hands_the_agent_and_repo_to_autopilot(monkeypatch):
     mod = types.ModuleType("iris.autopilot")
     monkeypatch.setattr(mod, "cline_start", fake_start, raising=False)
     monkeypatch.setitem(sys.modules, "iris.autopilot", mod)
-    assert tools.cline_start("coder", "W:/repos/x") == "started cline for coder"
-    assert calls == [("coder", "W:/repos/x")]
+    assert tools.cline_start("coder", "D:/work/repos/x") == "started cline for coder"
+    assert calls == [("coder", "D:/work/repos/x")]
 
 
 def test_wall_now_returns_the_current_datetime():

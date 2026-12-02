@@ -92,15 +92,15 @@ def test_doctor_checks_the_skill_builder(tmp_path, monkeypatch):
 
 def test_folders_are_read_from_the_config(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
-    path.write_text('folders = ["W:/", "D:/Projects"]\n', encoding="utf-8")
+    path.write_text('folders = ["D:/", "D:/Projects"]\n', encoding="utf-8")
     monkeypatch.setenv("IRIS_CONFIG", str(path))
-    assert config.load()["folders"] == ["W:/", "D:/Projects"]
+    assert config.load()["folders"] == ["D:/", "D:/Projects"]
 
 
 def test_folders_ignore_wrong_types(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
     monkeypatch.setenv("IRIS_CONFIG", str(path))
-    path.write_text('folders = "W:/"\n', encoding="utf-8")  # a string is not a list
+    path.write_text('folders = "D:/"\n', encoding="utf-8")  # a string is not a list
     assert config.load()["folders"] == []
     path.write_text('folders = [7, "D:/p"]\n', encoding="utf-8")  # non-strings are dropped
     assert config.load()["folders"] == ["D:/p"]

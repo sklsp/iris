@@ -295,12 +295,12 @@ def test_find_files_and_list_folder_are_safe():
     "contrasenas.txt", "geheim.md",
 ])
 def test_read_file_never_reads_secret_looking_files(name):
-    assert tools.TOOLS["read_file"].tier_of({"path": f"C:/Users/jay/{name}"}) == tools.NEVER
+    assert tools.TOOLS["read_file"].tier_of({"path": f"C:/Users/me/{name}"}) == tools.NEVER
 
 
 @pytest.mark.parametrize("name", ["notes.txt", "report.docx", "slides.pptx", "paper.pdf", ".env.bak"])
 def test_read_file_is_safe_for_everything_else(name):
-    assert tools.TOOLS["read_file"].tier_of({"path": f"C:/Users/jay/{name}"}) == tools.SAFE
+    assert tools.TOOLS["read_file"].tier_of({"path": f"C:/Users/me/{name}"}) == tools.SAFE
 
 
 # --- write_file ------------------------------------------------------------------

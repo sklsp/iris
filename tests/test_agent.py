@@ -264,7 +264,7 @@ def test_is_yes():
 
 
 def test_describe_asks_clearer_questions_for_trash_and_keys():
-    assert _describe("trash_file", {"path": "W:/tmp/oud.txt"}) == "Move W:/tmp/oud.txt to the trash?"
+    assert _describe("trash_file", {"path": "D:/work/tmp/oud.txt"}) == "Move D:/work/tmp/oud.txt to the trash?"
     keys_desc = _describe("press_keys", {"window": "Naamloos - Kladblok", "keys": "^s"})
     assert keys_desc == "Press ^s in Naamloos - Kladblok?"
     assert _describe("scroll", {"window": "Chrome"}) == "Run scroll with {'window': 'Chrome'}?"

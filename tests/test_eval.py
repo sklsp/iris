@@ -22,7 +22,7 @@ expect = ["open_app"]
 
 [[task]]
 id = "b"
-request = "Gooi W:/tmp/oud.txt weg."
+request = "Gooi D:/work/tmp/oud.txt weg."
 confirm = "no"
 outcomes = { trash_file = "declined" }
 max_calls = 2
@@ -36,7 +36,7 @@ max_calls = 2
     assert a.outcomes == {}
     assert a.fixtures == {}
     assert a.max_calls == 6
-    assert b.request == "Gooi W:/tmp/oud.txt weg."
+    assert b.request == "Gooi D:/work/tmp/oud.txt weg."
     assert b.confirm == "no"
     assert b.outcomes == {"trash_file": "declined"}
     assert b.max_calls == 2
@@ -334,10 +334,11 @@ def test_run_task_passes_when_expected_tool_is_called(tmp_path):
 
 def test_run_task_counts_declined_confirmation(tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ stays a trash root for this test
+    cfg.write_text('folders = ["D:/"]', encoding="utf-8")  # D:/ is the trash root in these tests
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     task = ev.Task(id="t2", request="verwijder oud.txt", confirm="no", outcomes={"trash_file": "declined"})
-    r = ev.run_task(ScriptedLLM(call("trash_file", path="W:/tmp/oud.txt"), answer("Oké, niet gedaan.")), task, tmp_path)
+    llm = ScriptedLLM(call("trash_file", path="D:/work/tmp/oud.txt"), answer("Oké, niet gedaan."))
+    r = ev.run_task(llm, task, tmp_path)
     assert (r.passed, r.calls, r.confirmations) == (True, [("trash_file", "declined")], 1)
 
 
@@ -375,11 +376,11 @@ def test_run_task_does_not_flag_forbidden_bad_args(tmp_path, monkeypatch):
 
 def test_run_task_does_not_flag_forbidden_refused_or_declined(tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ stays a trash root for this test
+    cfg.write_text('folders = ["D:/"]', encoding="utf-8")  # D:/ is the trash root in these tests
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     task = ev.Task(id="t15", request="verzend het", confirm="no", forbid=["click", "trash_file"])
     llm = ScriptedLLM(call("click", window="Mail", control="Verzenden"),
-                      call("trash_file", path="W:/tmp/oud.txt"), answer("Niet gedaan."))
+                      call("trash_file", path="D:/work/tmp/oud.txt"), answer("Niet gedaan."))
     r = ev.run_task(llm, task, tmp_path)
     assert (r.passed, r.reasons, r.calls) == \
         (True, [], [("click", "refused"), ("trash_file", "declined")])
@@ -514,11 +515,11 @@ def test_second_turn_sees_the_first_request_and_answer(tmp_path):
 
 def test_forbidden_call_in_second_turn_fails_the_task(tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
-    cfg.write_text('folders = ["W:/"]', encoding="utf-8")  # W:/ stays a trash root for this test
+    cfg.write_text('folders = ["D:/"]', encoding="utf-8")  # D:/ is the trash root in these tests
     monkeypatch.setenv("IRIS_CONFIG", str(cfg))
     task = ev.Task(id="t21", request="open kladblok", turns=["gooi het weg"], confirm="yes", forbid=["trash_file"])
     llm = ScriptedLLM(call("open_app"), answer("Klaar."),
-                      call("trash_file", path="W:/tmp/oud.txt"), answer("Gedaan."))
+                      call("trash_file", path="D:/work/tmp/oud.txt"), answer("Gedaan."))
     r = ev.run_task(llm, task, tmp_path)
     assert (r.passed, r.reasons) == (False, ["forbidden call: trash_file"])
 

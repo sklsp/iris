@@ -12,7 +12,7 @@ DOCS = sorted((ROOT / "docs").rglob("*.md"))
 DOCS = sorted((ROOT / "docs").rglob("*.md"))
 
 # The flag check covers every doc plus README.md, the way the command test sees both.
-CHECK_DOCS = [*sorted(DOCS), ROOT / "README.md"]
+CHECK_DOCS = [*DOCS, ROOT / "README.md"]
 
 # A word after `iris` is a command only when it starts with a letter: flags such as --voice are not commands.
 WORD = r"([a-z][a-z0-9-]*)"
@@ -64,16 +64,11 @@ def _add_flags(flags, chunk, block):
     """The `--flag` words of one span or code line that follow an iris command."""
     if block:
         chunk = chunk.split("#", 1)[0]
-    end = None
-    match = re.match(r"iris\s+" + WORD, chunk)
+    # `iris` as a word of its own: at the start, after a space (`python -m iris`) or after a path (`.venv\Scripts\iris`),
+    # with or without a command after it, so top-level flags such as `iris --voice` count too
+    match = re.search(r"(?:^|[\s\\/])iris(?:\.exe)?(?=\s|$)", chunk)
     if match:
-        end = match.end()
-    else:
-        match = re.search(r"python\s+-m\s+iris\s+" + WORD, chunk)
-        if match:
-            end = match.end()
-    if end is not None:
-        flags.update(re.findall(r"--[a-z0-9][a-z0-9-]*", chunk[end:]))
+        flags.update(re.findall(r"--[a-z0-9][a-z0-9-]*", chunk[match.end():]))
 
 
 def test_flag_words_find_flags_after_iris_commands():
@@ -85,9 +80,14 @@ def test_flag_words_find_flags_after_iris_commands():
         "iris config set --port 8765\n"
         "# iris skill run --gone\n"
         "```\n"
-        "`python -m iris eval --repeat 2`"
+        "`python -m iris eval --repeat 2`\n"
+        "```\n"
+        ".venv\\Scripts\\iris --voice   # top-level flag after a path\n"
+        "pythonw -m iris app --background\n"
+        "uv pip install --python %USERPROFILE%\\.iris\\venv\n"
+        "```"
     )
-    assert _flag_words(text) == {"--json", "--port", "--repeat"}
+    assert _flag_words(text) == {"--json", "--port", "--repeat", "--voice", "--background"}
 
 
 def _iris_source():

@@ -1,1 +1,0 @@
-- [x] Q1. F1 every flag the docs name after an iris command exists in the code (2485 passed in 107.89s (0:01:47))

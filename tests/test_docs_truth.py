@@ -64,8 +64,8 @@ def _add_flags(flags, chunk, block):
     """The `--flag` words of one span or code line that follow an iris command."""
     if block:
         chunk = chunk.split("#", 1)[0]
-    # `iris` as a word of its own: at the start, after a space (`python -m iris`) or after a path (`.venv\Scripts\iris`),
-    # with or without a command after it, so top-level flags such as `iris --voice` count too
+    # `iris` as a word of its own: at the start, after a space (`python -m iris`) or after a path
+    # (`.venv\Scripts\iris`), with or without a command after it, so top-level flags like `iris --voice` count too
     match = re.search(r"(?:^|[\s\\/])iris(?:\.exe)?(?=\s|$)", chunk)
     if match:
         flags.update(re.findall(r"--[a-z0-9][a-z0-9-]*", chunk[match.end():]))

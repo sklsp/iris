@@ -1,2 +1,0 @@
-- [x] B1. B1 app and autopilot (2490 passed in 102.93s)
-- [x] B2. B2 browser and overlay (2498 passed in 106.75s)

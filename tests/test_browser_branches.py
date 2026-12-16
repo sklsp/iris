@@ -87,6 +87,19 @@ def test_a_404_falls_back_to_the_ws_path_from_the_port_file(tmp_path, monkeypatc
     assert browser._ws_url() == "ws://127.0.0.1:9222/devtools/browser/abc"
 
 
+def test_a_404_with_no_path_line_does_not_guess_one(tmp_path, monkeypatch):
+    """Line 66 when the port file holds a port but no /json path: nothing to fall back on, so keep looking."""
+    profile = _port_file(tmp_path, "9222\n")
+    monkeypatch.setenv("IRIS_BROWSER_PROFILE", profile)
+
+    def fake_urlopen(url, timeout=1):
+        raise _http_error(404)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(browser.BrowserError, match="does not allow remote control yet"):
+        browser._ws_url()
+
+
 def test_a_stale_port_file_whose_request_fails_is_skipped(tmp_path, monkeypatch):
     profile = _port_file(tmp_path, "9222\n/devtools/browser/abc")
     monkeypatch.setenv("IRIS_BROWSER_PROFILE", profile)

@@ -949,6 +949,25 @@ def test_cline_start_refuses_when_the_repo_run_is_not_done(tmp_path, monkeypatch
     assert _waiting(path) == ["first prompt", "second prompt"]  # unchanged
 
 
+def test_cline_start_starts_in_the_repo_once_the_run_is_done(tmp_path, monkeypatch):
+    import iris.autopilot as autopilot
+
+    path = _queue_file(tmp_path)
+    monkeypatch.setenv("IRIS_QUEUE", str(path))
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(autopilot, "run_done", lambda r: (True, "PROGRESS-iris6.md done: 15 items"))
+    started: list[tuple[str, str]] = []
+
+    def fake_start(text: str, cwd: str) -> str:
+        started.append((text, cwd))
+        return f"started Cline session abc in {cwd}"
+
+    monkeypatch.setattr(autopilot, "start_in_hub", fake_start)
+    assert cline_start("cline", repo=str(repo)) == f"started Cline session abc in {repo}"
+    assert started == [("first prompt", str(repo))]  # done: the hub starts there, not in cline_cwd()
+    assert _waiting(path) == ["second prompt"]  # and the queue shrank by exactly one
+
+
 def test_cline_start_with_nothing_waiting(tmp_path, monkeypatch):
     path = _queue_file(tmp_path, texts=())
     monkeypatch.setenv("IRIS_QUEUE", str(path))
@@ -1043,6 +1062,23 @@ def test_watch_a_no_never_starts(tmp_path, monkeypatch):
     ]
 
 
+def test_watch_without_a_journal_still_reports_the_answer(tmp_path, monkeypatch):
+    import iris.autopilot as autopilot
+
+    path = _queue_file(tmp_path)
+    monkeypatch.setenv("IRIS_QUEUE", str(path))
+    monkeypatch.setattr(autopilot, "run_done", lambda repo: (True, "PROGRESS-iris6.md done: 15 items"))
+    started: list[str] = []
+
+    def fake_start(agent_name: str, repo: str) -> str:
+        started.append(agent_name)
+        return "should not happen"
+
+    out = watch("acme", "cline", lambda q: False, sleep=lambda s: None, start=fake_start)
+    assert out == "the user said no"  # no journal given: the outcome is only returned, nothing is logged
+    assert started == []
+
+
 def test_watch_with_an_empty_queue_never_asks(tmp_path, monkeypatch):
     import iris.autopilot as autopilot
 
@@ -1077,6 +1113,23 @@ def test_watch_with_an_empty_queue_never_asks(tmp_path, monkeypatch):
             "result": "nothing queued for cline",
         }
     ]
+
+
+def test_watch_without_a_journal_says_nothing_is_queued(tmp_path, monkeypatch):
+    import iris.autopilot as autopilot
+
+    path = _queue_file(tmp_path, texts=())
+    monkeypatch.setenv("IRIS_QUEUE", str(path))
+    monkeypatch.setattr(autopilot, "run_done", lambda repo: (True, "PROGRESS-iris6.md done: 15 items"))
+    asked: list[str] = []
+
+    def fake_confirm(question: str) -> bool:
+        asked.append(question)
+        return True
+
+    out = watch("acme", "cline", fake_confirm, sleep=lambda s: None, start=lambda agent_name, repo: "nope")
+    assert out == "nothing queued for cline"  # no journal given: the outcome is only returned, nothing is logged
+    assert asked == []  # nothing waiting means no question at all
 
 
 def test_watch_max_checks_stops_the_loop(tmp_path, monkeypatch):

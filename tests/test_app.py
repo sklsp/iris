@@ -556,6 +556,16 @@ def test_toggle_listening_and_quit():
     assert "exit code 0" not in a.tray.icon.balloons[-1]
 
 
+def test_toggle_listening_without_a_tray_icon_still_starts_and_stops():
+    voice = FakeVoice()
+    a = app.App(FakeWebview(), voice=cast(app.VoiceLoop, voice))
+    assert a.tray is None  # no forms were passed, so there is no icon to notify
+    a.toggle_listening()
+    assert voice.running and voice.stops == 0  # started; the message has nowhere to go, and that is fine
+    a.toggle_listening()
+    assert not voice.running and voice.stops == 1  # stopped silently: no balloon, but the microphone is free
+
+
 def test_main_needs_pywebview(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "webview", None)
     assert app.main([]) == 1
@@ -609,6 +619,21 @@ def test_log_when_windowless_sends_output_to_app_log(monkeypatch):
         sys.stdout.close()
     assert path.read_text(encoding="utf-8") == "hello from pythonw\nan error\n"
     assert path.with_name("app.log.1").stat().st_size == app.LOG_MAX_BYTES + 1  # the big one moved aside
+
+
+def test_log_when_windowless_appends_to_a_small_app_log_without_rotating(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    path = app.log_dir() / "app.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("old line\n", encoding="utf-8")  # small: below LOG_MAX_BYTES there is nothing to move aside
+    assert app.log_when_windowless() == path
+    try:
+        print("new line")
+    finally:
+        sys.stdout.close()
+    assert path.read_text(encoding="utf-8") == "old line\nnew line\n"  # appended, not rotated away
+    assert not path.with_name("app.log.1").exists()
 
 
 def test_main_logs_to_a_file_first(monkeypatch):

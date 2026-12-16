@@ -102,6 +102,14 @@ def test_a_frozen_tab_is_skipped_not_waited_on(fake):
         browser.browser_read()
 
 
+def test_of_two_tabs_that_answer_the_same_the_first_one_stays_chosen(fake):
+    """Line 232 when a later tab scores no better than one already seen: the first answer wins."""
+    fake.frozen.add("s-A")  # the tab in front is frozen and never answers at all
+    fake.targets.append({"targetId": "D", "type": "page", "title": "Docs", "url": "https://docs.example/"})
+    assert browser._tab() == "s-B"  # B and D both answer with the same low score; neither beats the other
+    assert {"B", "D"} <= set(browser._sessions) and "A" not in browser._sessions
+
+
 def test_a_slow_answer_keeps_the_socket_so_the_browser_does_not_ask_allow_again(monkeypatch):
     class SlowSocket:
         def send(self, data):
@@ -249,6 +257,20 @@ def test_search_stops_at_a_human_check_and_still_closes_the_tab(fake, monkeypatc
     fake.search = {"human": True, "results": []}
     with pytest.raises(browser.BrowserError, match="human check"):
         browser.search("f1")
+    assert ("Target.closeTarget", {"targetId": "S"}, None) in fake.calls
+
+
+def test_a_search_page_that_never_shows_results_is_looked_at_until_the_wait_runs_out(fake, monkeypatch):
+    """Line 532 when a page has no results yet and is not asking: read it again instead of giving up."""
+    fake.search = {"human": False, "results": []}
+    steps = iter(range(1, 99))  # time moves on without waiting: three looks, then the deadline is past
+    monkeypatch.setattr(time, "perf_counter", lambda: float(next(steps)))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+
+    assert browser.search("nothing here", wait=4) == []
+
+    looks = [c for c in fake.calls if c[0] == "Runtime.evaluate" and "JSON.stringify({human" in c[1]["expression"]]
+    assert len(looks) == 3  # it kept reading until the wait ran out instead of deciding too early
     assert ("Target.closeTarget", {"targetId": "S"}, None) in fake.calls
 
 
@@ -400,6 +422,21 @@ def test_a_second_page_on_the_same_site_reuses_the_tab_iris_opened(fake, monkeyp
     assert [c[0] for c in fake.calls].count("Target.createTarget") == 2
 
 
+def test_a_page_with_fewer_than_three_links_is_looked_at_again_until_the_wait_runs_out(fake, monkeypatch):
+    """Line 418 when a read shows fewer than three links: not enough to answer from, so look again."""
+    fake.snap = {"title": "Small", "url": "https://small.example/",
+                 "items": [{"role": "link", "name": "Top", "value": None, "type": ""}], "text": "hello"}
+    steps = iter(range(1, 99))  # time moves on without waiting: three looks, then the deadline is past
+    monkeypatch.setattr(time, "perf_counter", lambda: float(next(steps)))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+
+    out = browser.open_page("https://small.example/", wait=4)
+
+    looks = [c for c in fake.calls if c[0] == "Runtime.evaluate" and "window.__iris = els" in c[1]["expression"]]
+    assert len(looks) == 3  # it kept reading until the wait ran out instead of deciding too early
+    assert out.startswith("opened https://small.example/") and "hello" in out
+
+
 def test_the_users_own_tab_of_a_site_is_never_taken_over(fake, monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda s: None)
     tools.open_url("https://www.netflix.com/search?q=horror")  # tab A is the user's own Netflix tab
@@ -446,4 +483,21 @@ def test_a_late_connection_that_raises_on_close_still_ends_the_watcher(monkeypat
     assert not watcher.is_alive()
     assert browser._conn is None  # a stopped watcher must never publish its connection
     assert len(closed) == 1  # close was called once; its raise did not keep the watcher alive
+
+
+def test_a_stopped_watcher_whose_connection_has_no_close_method_just_ends(monkeypatch):
+    """Line 166 when the connection has no close(): an old websocket-client. The watcher still ends."""
+    stop = threading.Event()
+
+    class NoClose:  # a connection that cannot close itself; making it means voice mode ended meanwhile
+        def __init__(self, url, handshake=60):
+            stop.set()
+
+    monkeypatch.setattr(browser, "_watching", threading.Event())
+    monkeypatch.setattr(browser, "_ws_url", lambda: "ws://127.0.0.1:1/devtools/browser/x")
+    monkeypatch.setattr(browser, "Connection", NoClose)
+    watcher = browser.watch(None, every=0.01, ask_after=5, stop=stop)
+    watcher.join(5)
+    assert not watcher.is_alive()
+    assert browser._conn is None  # the stopped watcher published nothing even though it had no close to call
 

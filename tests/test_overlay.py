@@ -461,17 +461,23 @@ def test_read_events_ends_on_a_broken_stream():
     assert out.get_nowait() is None
 
 
+def test_closing_a_pipe_that_is_not_there_does_nothing_and_raises_nothing():
+    """_close_quietly with no pipe at all: there is nothing to close, and that must stay a quiet return."""
+    overlay._close_quietly(None)  # the panel never got a pipe; closing it anyway is fine and changes nothing
+
+
 class User32:
     """Records the Windows calls; GetWindowLongW says the window has a taskbar button."""
 
-    def __init__(self, area_ok=1):
+    def __init__(self, area_ok=1, foreground=77):
         self.calls = []
         self.area_ok = area_ok
+        self.foreground = foreground
 
     def __getattr__(self, name):
         def call(*args):
             self.calls.append((name, *args))
-            return {"GetWindowLongW": Win32.WS_EX_APPWINDOW, "GetForegroundWindow": 77,
+            return {"GetWindowLongW": Win32.WS_EX_APPWINDOW, "GetForegroundWindow": self.foreground,
                     "SystemParametersInfoW": self.area_ok}.get(name, 1)
         return call
 
@@ -536,6 +542,14 @@ def test_panel_sets_up_a_window_that_never_takes_focus():
     assert p.win is not None and p.win.hwnd == 0x2a
     assert u.named("SetWindowDisplayAffinity") and u.named("SetProcessDPIAware")
     assert u.named("SetForegroundWindow") == [("SetForegroundWindow", 77)]  # the focus goes back where it was
+
+
+def test_a_panel_opened_with_no_window_in_front_does_not_move_the_focus():
+    """The focus hand-back is skipped when no window held the focus while the panel mapped; nothing else changes."""
+    tk, u = _fake_tk(), User32(foreground=0)
+    p = Panel(tk, queue.Queue(), user32=u)
+    assert p.win is not None and p.win.hwnd == 0x2a  # the window setup still happened
+    assert u.named("SetForegroundWindow") == []  # there was no window to hand the focus back to
 
 
 def test_panel_shows_a_turn_and_hides_after_idle():
@@ -959,6 +973,19 @@ def test_a_click_with_iris_gone_still_lets_the_panel_go():
     p.cancel()
     assert p.view.mode == "done"
     Panel(tk, events, clock=Clock()).cancel()  # no pipe at all (pythonw): nothing to write, no error
+
+
+def test_a_cancel_on_a_panel_that_never_had_a_pipe_still_lets_the_panel_go():
+    """Line 634 when self.out is None: pythonw has no pipe. A panel with a live request still goes idle."""
+    tk = _fake_tk()
+    events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    p = Panel(tk, events, clock=Clock())  # out defaults to None, like the pythonw window has
+    assert p.out is None
+    events.put({"event": "listening"})
+    p.step()
+    assert p.view.mode in overlay.ACTIVE  # a request really is running, so cancel gets past its first check
+    p.cancel()
+    assert p.view.mode == "done"  # the panel went idle even though there was no pipe to tell Iris with
 
 
 def test_the_cancel_button_lights_up_in_the_state_colour_under_the_mouse():

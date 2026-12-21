@@ -3,4 +3,4 @@
 - [x] K3. K3 actions report what changed (2606 passed in 108.56s)
 - [x] K4. K4 a batch stops at the first failure (2609 passed in 105.92s)
 - [x] K5. K5 the user takes over (2620 passed in 106.91s)
-- [ ] K6. K6 live benchmark and docs
+- [x] K6. K6 live benchmark and docs (2624 passed in 107.76s)

@@ -141,6 +141,18 @@ scripts. The dashboard's Activity tab shows the same numbers in a Speed panel wi
 and `iris doctor` ends with a speed line from the same journal. The point is to measure before optimizing:
 almost all of a turn's time is model, recognition and speech output, not Python.
 
+## Skydive mode
+
+The speed work is five small paths, all covered by tests:
+
+- Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
+- Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
+- Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
+- A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).
+- Take-over detection ends a request when you grab the mouse or keyboard back mid-run (`iris/takeover.py`).
+
+Two benchmarks measure it. `tools/bench.py` runs the loop against a fake model (CI runs it; the numbers go in the log, never a gate). `python tools/livebench.py [--repeat 3] [--json]` measures the real model on real windows: per task it starts its own notepad.exe with subprocess.Popen, waits for that pid's window, drives and reads it through pywinauto, confirms only questions naming that Notepad, ends each Notepad by its own Popen handle (never by name), and prints median seconds and median model calls per task plus passes out of N. Run it yourself; nothing in CI or the tests starts a process or a model from it.
+
 ## Tests and the eval
 
 The pytest suite in `tests/` covers the agent loop and the journal (`test_agent.py`,

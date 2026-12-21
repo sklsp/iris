@@ -1480,7 +1480,8 @@ def test_the_eval_pins_the_date_its_fixtures_are_written_for(tmp_path):
 
             return Reply("Klaar.", [], {"role": "assistant", "content": "Klaar."})
 
-    task = ev.Task(id="t", request="Hoe laat is het?")
+    # Not "Hoe laat is het?": that exact phrase is a reflex (iris/reflex.py) and now answers without the model.
+    task = ev.Task(id="t", request="What is today's date?")
     ev.run_task(LLM(), task, tmp_path)
     assert ev.EVAL_TODAY in seen[0] and ev.EVAL_TODAY.startswith("Sunday 01 November")
 

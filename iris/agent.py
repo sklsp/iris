@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from iris import config
+from iris import config, reflex
 from iris.llm import LMStudio, ToolCall
 from iris.notes import find_notes
 from iris.registry import active_tools
@@ -200,13 +200,15 @@ def start_hold(say: Callable[[str], object], request: str, after: float | None =
 class Agent:
     def __init__(self, llm: LMStudio, confirm: Callable[[str], bool], journal: Journal,
                  tools: dict[str, Tool] | Callable[[], dict[str, Tool]] = active_tools, today: str | None = None,
-                 clock: Callable[[], float] = time.perf_counter):
+                 clock: Callable[[], float] = time.perf_counter,
+                 foreground: Callable[[], str] = reflex.foreground_title):
         # a callable is asked again on every request, so a newly enabled plugin or approved skill needs no restart
         self.llm, self.confirm, self.journal, self._tools = llm, confirm, journal, tools
         self.clock = clock  # perf_counter in real use; tests pass a fake that steps by fixed amounts
         self._lang = "en"
         self._granted: set[str] = set()
         self.today = today  # a fixed date for the eval, whose fixtures are written for one day; None is the real date
+        self.foreground = foreground  # what window a scroll reflex scrolls; tests pass a fixed title instead
         self.tools = tools() if callable(tools) else tools
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)}]
         self.cancel = threading.Event()  # set from another thread (the overlay's cancel button) to stop this request
@@ -256,6 +258,31 @@ class Agent:
         self.cancel.clear()
         self._trim()
         self.journal.log(event="request", text=request)
+        hit = reflex.match(request, self.foreground)
+        # a fixed phrase whose tool needs no confirmation is answered straight away; anything else goes to the model
+        if hit is not None and hit[0] in self.tools and self.tools[hit[0]].tier_of(hit[1]) == SAFE:
+            name, args = hit
+            self.journal.log(event="reflex", tool=name)
+            t0 = self.clock()
+            result = self._run(ToolCall("reflex", name, args))
+            elapsed = self.clock() - t0
+            # counted like the loop counts its calls, so this request's timing line shows what it spent
+            self._tool_calls += 1
+            self._tools_ms += elapsed
+            if elapsed > self._slowest_tool_ms:
+                self._slowest_tool, self._slowest_tool_ms = name, elapsed
+            # one entry per call; the request's timing keeps only its slowest tool, so this makes each visible
+            self.journal.log(event="tool_timing", tool=name, ms=round(elapsed * 1000))
+            if not result.startswith("error:"):
+                # the fixed phrases know their own language; detection alone answers short Dutch ones in English
+                answer = reflex.answer(name, result, reflex.phrase_lang(request) or self._lang)
+                # the user just watched it happen on screen; a spoken reply would only repeat that
+                self.messages.append({"role": "assistant", "content": answer or f"(done: {name})"})
+                # logged like every other request's end, so one entry per request marks it answered without a model call
+                self.journal.log(event="answer", text=answer)
+                self._trim()
+                return answer
+            # the tool failed in its own words: fall through to the model loop so it can make sense of that
         schemas = [t.schema() for t in self.tools.values()]
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
         retried = False  # a refused request drops the older turns once and tries again before giving up

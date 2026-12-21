@@ -19,7 +19,9 @@ can interrupt speech even while Iris is talking.
    hard cap, faster-whisper transcribes the audio, and `_strip_wake` removes the wake phrase from the
    transcript. The loop writes an `stt` journal line with how long recognition took.
 3. **The agent loop.** The transcript goes to `Agent.handle` in `iris/agent.py`, which runs up to 30
-   steps (`MAX_STEPS`). Each step sends the conversation and the tool schemas from
+   steps (`MAX_STEPS`). Before any model call it checks `iris/reflex.py`: a request that is exactly one of
+   the fixed phrases ("what time is it", "scroll down") runs that safe tool at once and answers from its
+   result, journaled as a `reflex` line. Anything looser goes to the loop below. Each step sends the conversation and the tool schemas from
    `registry.active_tools()` to the model through `llm.chat`. When the model stops calling tools, its
    text is the answer (journal event `answer`) and the loop ends; after 30 steps it gives up
    (event `gave_up`).
@@ -82,6 +84,7 @@ sequenceDiagram
 | `iris/policy.py` | the escalation rules for the tools in one module apart from the tools themselves: safe/confirm/never plus argument-dependent escalations; imported by both `tools.py` and `agent.py` so they agree on one policy |
 | `iris/prompt_queue.py` | the prompt queue for the agent manager: prompts wait in a JSON file; Iris lists them and hands the next out only after the user says yes |
 | `iris/registry.py` | which tools are offered right now: core tools, plugins enabled in config.toml, approved skills; re-evaluated on every request so enabling a plugin needs no restart |
+| `iris/reflex.py` | fixed phrases answered without the model: an exact match in one of five languages runs its safe tool at once and answers from the result (`match` and `answer`); anything looser goes to the model |
 | `iris/reminders.py` | reminders that survive a restart: a JSON list in ~/.iris/reminders.json, daemon timers while running, missed ones announced at once on start; clock and scheduler injected for tests |
 | `iris/settings.py` | the Settings tab data: every config.toml option with explanation, validation and a writer that keeps the file's comments and unknown keys; environment variables still win over the file |
 | `iris/skills.py` | skills Iris builds for herself when no tool can do a request: planned, building (a coding agent writes code and tests), ready or blocked, then approved with a hash of the exact code; run as separate processes so they cannot change the policy |

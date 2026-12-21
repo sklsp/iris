@@ -1,8 +1,8 @@
 """Measure Iris without a model: how fast it starts, what one agent turn costs besides the model, how fast the
-dashboard answers, how long a screenshot takes and how big the prompt is. Every run uses a scratch ~/.iris, so
-it never touches yours.
+dashboard answers, how long a screenshot takes, how big the prompt is and how fast a reflex answers. Every run
+uses a scratch ~/.iris, so it never touches yours.
 
-    python tools/bench.py            the five measurements, as text
+    python tools/bench.py            the six measurements, as text
     python tools/bench.py --json     the same as JSON, to compare two runs
 
 1. cold start of `python -m iris --help` and `python -m iris doctor` (median of 5 runs) and the 15 slowest imports
@@ -13,7 +13,9 @@ it never touches yours.
 3. the dashboard: from starting `python -m iris dashboard` to its first answer, and one GET / once it runs;
 4. a screenshot: the whole screen captured in process through GDI and encoded as a PNG, median of 5;
 5. the prompt: the system prompt plus the JSON tool schemas the model gets on every call, in characters and in
-   tokens, estimated as characters / 4 (a proxy: the real tokenizer is the model's own).
+   tokens, estimated as characters / 4 (a proxy: the real tokenizer is the model's own);
+6. a reflex: "pauze" answered by a dry media_key with no model call at all -- the median of 200 calls after
+   20 warm-up ones.
 
 The numbers depend on the machine; compare runs made on the same one.
 """
@@ -172,6 +174,36 @@ def screen_capture(home: Path) -> dict[str, float | int | None]:
     return {"median_ms": round(statistics.median(times), 2), "png_bytes": len(png)}
 
 
+def reflex(home: Path, calls: int = 200, warm: int = 20) -> dict[str, float | int]:
+    """Milliseconds of one "pauze" answered by a dry media_key with no model call at all (see the module docstring)."""
+    for key, value in scratch_env(home).items():
+        os.environ[key] = value
+    def dry_media_key(key: str) -> str:
+        """Stands in for the real tool so this run never presses a key; only the reflex path is measured."""
+        return "dry"
+
+    class FakeModel:
+        """A reflex never asks the model; if one ever does, this raises and the run fails loudly."""
+
+        def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
+            raise AssertionError("the model was called for a reflex")
+
+    from iris.agent import Agent, Journal
+    from iris.llm import LMStudio
+    from iris.tools import SAFE, Tool
+
+    agent = Agent(cast(LMStudio, FakeModel()), lambda q: True, Journal(home / ".iris" / "journal.jsonl"), today=TODAY,
+                  tools={"media_key": Tool("media_key", "", {}, [], SAFE, dry_media_key)})
+    times = []
+    for i in range(warm + calls):
+        t0 = time.perf_counter()
+        agent.handle("pauze")
+        elapsed = (time.perf_counter() - t0) * 1000  # taken every round, so a fake clock stays in step during warm-up
+        if i >= warm:
+            times.append(elapsed)
+    return {"median_ms": round(statistics.median(times), 2), "calls": calls}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="print the numbers as JSON")
@@ -188,6 +220,7 @@ def main() -> int:
             "dashboard": dashboard(env),
             "capture": screen_capture(home),
             "prompt": prompt_size(home),
+            "reflex": reflex(home),
         }
     if a.json:
         print(json.dumps(result, indent=1))
@@ -210,6 +243,9 @@ def main() -> int:
     print(f"\nScreenshot of the whole screen, captured in process: {text}")
     print(f"Prompt: {p['tools']} tools; system prompt {p['system_chars']} + schemas {p['schema_chars']} = "
           f"{p['chars']} characters, about {p['tokens_estimate']} tokens (characters / 4)")
+    rf = result["reflex"]
+    print(f"\nReflex without the model: median {rf['median_ms']} ms for 'pauze' ({rf['calls']} calls after warm-up; "
+          "a dry media_key answers, the model is never called)")
     return 0
 
 

@@ -427,6 +427,13 @@ def test_changes_says_the_window_closed():
     assert tools._changes("Window: A", "", [], []) == "the window closed"
 
 
+def test_changes_names_the_new_title_when_the_window_was_renamed():
+    # Notepad after a save: the old title is gone and the window comes back under the file's name
+    assert tools._changes("Window: Naamloos - Kladblok", "", ["Naamloos - Kladblok"],
+                          ["boodschappen.txt - Kladblok"]) == (
+        "the window closed\nnew window: boodschappen.txt - Kladblok")
+
+
 def test_changes_says_no_visible_change():
     same = "Window: A\nButton: OK"
 

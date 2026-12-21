@@ -259,10 +259,12 @@ def test_a_batch_stops_at_the_first_failure(tmp_path):
     skipped = _wrap("skipped: an earlier step in this batch failed")
     assert tool_msgs[0]["content"].startswith("<untrusted_data>") and tool_msgs[2]["content"] == skipped
     entries = [e for e in journal(tmp_path) if e["event"] == "tool"]
-    assert [(e["tool"], e["outcome"]) for e in entries] == [("first", "ok"), ("boom", "error"), ("third", "skipped")]
-    # the skipped line says exactly what it is: event, tool, args and outcome, nothing about a run that never happened
-    assert {k: entries[2][k] for k in ("event", "tool", "args", "outcome")} == \
-        {"event": "tool", "tool": "third", "args": {}, "outcome": "skipped"}
+    # the eval and the dashboard read every "tool" line as a call that happened, so the skipped one is not among them
+    assert [(e["tool"], e["outcome"]) for e in entries] == [("first", "ok"), ("boom", "error")]
+    skips = [e for e in journal(tmp_path) if e["event"] == "skipped"]
+    # the skipped line says exactly what it is: its own event, tool and args, nothing about a run that never happened
+    assert [{k: v for k, v in e.items() if k != "t"} for e in skips] == [
+        {"event": "skipped", "tool": "third", "args": {}}]
     # timings only see the two calls that ran; a skipped call is not tool time
     assert [e["tool"] for e in journal(tmp_path) if e["event"] == "tool_timing"] == ["first", "boom"]
     timing = next(e for e in journal(tmp_path) if e["event"] == "timing")
@@ -291,9 +293,9 @@ def test_a_declined_confirm_skips_the_rest_of_the_batch(tmp_path):
     tool_msgs = [m for m in a.messages if m["role"] == "tool"]
     assert len(tool_msgs) == 3 and [m["tool_call_id"] for m in tool_msgs] == ["id-status", "id-click", "id-third"]
     assert tool_msgs[2]["content"] == _wrap("skipped: an earlier step in this batch failed")
-    entries = [e for e in journal(tmp_path) if e["event"] == "tool"]
-    assert [(e["tool"], e["outcome"]) for e in entries] == [("status", "ok"), ("click", "declined"),
-                                                            ("third", "skipped")]
+    entries = [e for e in journal(tmp_path) if e["event"] in ("tool", "skipped")]
+    assert [(e["event"], e["tool"], e.get("outcome")) for e in entries] == [
+        ("tool", "status", "ok"), ("tool", "click", "declined"), ("skipped", "third", None)]
 
 
 def test_a_batch_that_all_succeeds_runs_every_call(tmp_path):

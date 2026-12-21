@@ -467,13 +467,15 @@ def _settled(title: str, read: Callable[[str], str] = read_window, sleep: Callab
 def _changes(before: str, after: str, windows_before: list[str], windows_after: list[str]) -> str:
     """What an action visibly changed: lines a window gained or lost between two reads and new window titles. The
     model acts blind, so it needs to hear the result of its click; capped at 25 lines to stay readable."""
+    news = [f"new window: {t}" for t in windows_after if t not in windows_before]
     if after == "":
-        return "the window closed"
+        # gone by its old title: closed, or renamed (Notepad after a save); a new title in the list says which
+        return "\n".join(["the window closed", *news])
     before_lines = before.splitlines()
     after_lines = after.splitlines()
     lines = [f"+ {line}" for line in after_lines if line not in before_lines]
     lines += [f"- {line}" for line in before_lines if line not in after_lines]
-    lines += [f"new window: {t}" for t in windows_after if t not in windows_before]
+    lines += news
     if len(lines) > 25:
         lines = [*lines[:25], "... (more)"]
     return "\n".join(lines) or "no visible change"
@@ -1059,14 +1061,16 @@ TOOLS = {t.name: t for t in [
     Tool("open_app", "Start an app by name (notepad, explorer, chrome), an ms-settings: URI, or a file path. "
          "Works with the name as it appears in the Start menu, such as Spotify or Word.",
          {"name": S}, ["name"], SAFE, open_app, _open_app_tier),
-    Tool("click", "Click the control with this name in the window whose title contains `window`.",
+    Tool("click", "Click the control with this name in the window whose title contains `window`. "
+         "The result ends with 'after:', what changed in the window.",
          {"window": S, "control": S}, ["window", "control"], CONFIRM, click, _click_tier),
     Tool("type_text", "Type text into a window, optionally into the named field `into`. "
-         "replace=true clears the field first.",
+         "replace=true clears the field first. The result ends with 'after:', what changed in the window.",
          {"window": S, "text": S, "into": S, "replace": {"type": "boolean"}},
          ["window", "text"], CONFIRM, type_text, _type_tier),
     Tool("press_keys", "Press keyboard shortcuts in a window. pywinauto syntax: ^s = Ctrl+S, {TAB}, {ENTER}. "
-          "Never used to send messages or emails.",
+          "Never used to send messages or emails. The result ends with 'after:', what changed in the "
+          "window.",
          {"window": S, "keys": S}, ["window", "keys"], CONFIRM, press_keys, _press_keys_tier),
     Tool("focus_window", "Bring the window whose title contains `title` to the front and give it focus. The"
                          " browser_* tools work on the page directly and need no focus first."

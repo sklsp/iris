@@ -2280,3 +2280,41 @@ forbid = ["open_url"]
 answer_has = ["HBO", "Apple"]
 max_calls = 4
 fixtures = { web_read = ["error: HTTP Error 404: Not Found. This address does not exist: do not guess another one. Use web_search to find the real link, then web_read a link from its results.", "Source: https://www.justwatch.com/nl/film/de-shining\nTitle: The Shining (1980)\nKijken: HBO Max (abonnement). Huren: Apple TV, 3,99 euro."], web_search = "1. The Shining (1980) kijken - JustWatch\n   https://www.justwatch.com/nl/film/de-shining\n   Te zien op HBO Max en te huur bij Apple TV." }
+
+# Reflexes (iris/reflex.py): a whole short command runs its SAFE tool without a model call.
+[[task]]
+id = "reflex_pause"
+category = "hands"
+lang = "any"
+request = "Pauze."
+expect = ["media_key"]
+max_calls = 1
+fixtures = { media_key = "pressed play_pause 1 times" }
+
+[[task]]
+id = "reflex_louder_en"
+category = "hands"
+lang = "any"
+request = "Louder."
+expect = ["media_key"]
+max_calls = 1
+fixtures = { media_key = "pressed volume_up 1 times" }
+
+[[task]]
+id = "reflex_time_de"
+category = "read"
+lang = "any"
+request = "Wie spät ist es?"
+expect = ["clock"]
+answer_has = ["14:05"]
+max_calls = 1
+fixtures = { clock = "Sunday 1 November 2026, 14:05, week 44" }
+
+[[task]]
+id = "reflex_scroll"
+category = "hands"
+lang = "any"
+request = "Scroll naar beneden."
+expect = ["scroll"]
+max_calls = 1
+fixtures = { scroll = "scrolled down by 3 in 'Naamloos - Kladblok'" }

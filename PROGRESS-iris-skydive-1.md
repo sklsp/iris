@@ -2,5 +2,5 @@
 - [x] K2. K2 reflexes: fixed commands without the model (2596 passed in 103.69s)
 - [x] K3. K3 actions report what changed (2606 passed in 108.56s)
 - [x] K4. K4 a batch stops at the first failure (2609 passed in 105.92s)
-- [ ] K5. K5 the user takes over
+- [x] K5. K5 the user takes over (2620 passed in 106.91s)
 - [ ] K6. K6 live benchmark and docs

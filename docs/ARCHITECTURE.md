@@ -88,6 +88,7 @@ sequenceDiagram
 | `iris/reminders.py` | reminders that survive a restart: a JSON list in ~/.iris/reminders.json, daemon timers while running, missed ones announced at once on start; clock and scheduler injected for tests |
 | `iris/settings.py` | the Settings tab data: every config.toml option with explanation, validation and a writer that keeps the file's comments and unknown keys; environment variables still win over the file |
 | `iris/skills.py` | skills Iris builds for herself when no tool can do a request: planned, building (a coding agent writes code and tests), ready or blocked, then approved with a hash of the exact code; run as separate processes so they cannot change the policy |
+| `iris/takeover.py` | noticing when the user takes over mid-request: after every screen tool the watch arms on the cursor position and input tick, and any move past six pixels or newer input before the next screen call ends the request like a cancel does |
 | `iris/timers.py` | timers that Iris announces out loud when they run out; dependency-free, clock and scheduler injected so tests fire them by hand |
 | `iris/timings.py` | summarises the journal's timing entries: median and p90 for request, model and tool time, the model's share, the slowest tools, plus stt and tts times; backs `python -m iris timings` |
 | `iris/tools.py` | the TOOLS registry: every bundled tool with name, description, parameters, risk tier (from `policy`) and function; `Tool.tier_for` holds argument-dependent escalations |

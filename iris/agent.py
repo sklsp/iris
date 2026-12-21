@@ -17,6 +17,7 @@ from iris import config, reflex
 from iris.llm import LMStudio, ToolCall
 from iris.notes import find_notes
 from iris.registry import active_tools
+from iris.takeover import SCREEN_TOOLS, Watch
 from iris.tools import CONFIRM, NEVER, SAFE, Tool
 
 SYSTEM = """You are Iris, a voice assistant that operates {name}'s Windows PC through tools. Today is {today}.
@@ -201,7 +202,8 @@ class Agent:
     def __init__(self, llm: LMStudio, confirm: Callable[[str], bool], journal: Journal,
                  tools: dict[str, Tool] | Callable[[], dict[str, Tool]] = active_tools, today: str | None = None,
                  clock: Callable[[], float] = time.perf_counter,
-                 foreground: Callable[[], str] = reflex.foreground_title):
+                 foreground: Callable[[], str] = reflex.foreground_title,
+                 watch: Watch | None = None):
         # a callable is asked again on every request, so a newly enabled plugin or approved skill needs no restart
         self.llm, self.confirm, self.journal, self._tools = llm, confirm, journal, tools
         self.clock = clock  # perf_counter in real use; tests pass a fake that steps by fixed amounts
@@ -209,6 +211,7 @@ class Agent:
         self._granted: set[str] = set()
         self.today = today  # a fixed date for the eval, whose fixtures are written for one day; None is the real date
         self.foreground = foreground  # what window a scroll reflex scrolls; tests pass a fixed title instead
+        self.watch = watch  # takeover detection over the real mouse and keyboard; None keeps screen calls unchecked
         self.tools = tools() if callable(tools) else tools
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)}]
         self.cancel = threading.Event()  # set from another thread (the overlay's cancel button) to stop this request
@@ -256,6 +259,8 @@ class Agent:
         self._lang = _lang(request)  # confirm questions follow the language of the latest request
         self._granted = set()  # windows the user said yes to for this request: no question per click
         self.cancel.clear()
+        if self.watch is not None:
+            self.watch.disarm()  # a watch armed by an earlier request must not stop this one's first screen call
         self._trim()
         self.journal.log(event="request", text=request)
         hit = reflex.match(request, self.foreground)
@@ -273,6 +278,9 @@ class Agent:
                 self._slowest_tool, self._slowest_tool_ms = name, elapsed
             # one entry per call; the request's timing keeps only its slowest tool, so this makes each visible
             self.journal.log(event="tool_timing", tool=name, ms=round(elapsed * 1000))
+            if self.watch is not None and name in SCREEN_TOOLS:
+                # a fixed-phrase screen call counts too: the next one checks against this spot and input tick
+                self.watch.arm()
             if not result.startswith("error:"):
                 # the fixed phrases know their own language; detection alone answers short Dutch ones in English
                 answer = reflex.answer(name, result, reflex.phrase_lang(request) or self._lang)
@@ -331,6 +339,12 @@ class Agent:
                     # (the model API needs one per call id) and its own journal line, but never runs and has no timing
                     result = "skipped: an earlier step in this batch failed"
                     self.journal.log(event="tool", tool=call.name, args=call.args, outcome="skipped")
+                elif self.watch is not None and call.name in SCREEN_TOOLS and self.watch.taken():
+                    # the user took over since the last screen tool: end like a cancel, this call and every later one
+                    # never runs and still gets its cancelled tool message; the takeover itself goes to the journal
+                    self.journal.log(event="takeover")
+                    self.cancel.set()
+                    result = "cancelled by the user"
                 else:
                     t0 = self.clock()
                     result = self._run(call)
@@ -342,6 +356,9 @@ class Agent:
                     # one entry per call; the request's timing keeps only its slowest, so this makes each tool visible
                     self.journal.log(event="tool_timing", tool=call.name, ms=round(elapsed * 1000))
                     batch_failed = result.startswith(("error:", "refused:", "declined:"))
+                    if self.watch is not None and call.name in SCREEN_TOOLS:
+                        # arm after every screen tool that ran; the next one checks against this spot and input tick
+                        self.watch.arm()
                 msg = {"role": "tool", "tool_call_id": call.id, "content": _wrap(result)}
                 if call.name.startswith("browser_"):
                     for old, text in pages:

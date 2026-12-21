@@ -505,29 +505,6 @@ def test_area_is_every_screen_or_the_window_brought_forward(monkeypatch):
     assert desktop.look_at_screen("what?", "paint") == "error: 'Paint' is minimized; there is nothing to see"
 
 
-def test_capture_passes_the_rectangle_and_path_through_the_environment(monkeypatch):
-    seen = {}
-
-    def fake_run(cmd, **kw):
-        seen.update(kw["env"])
-        Path(kw["env"]["IRIS_SHOT_PATH"]).write_bytes(b"PNG")
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert desktop._capture((-1920, 0, 3840, 1080)) == b"PNG"
-    assert seen["IRIS_SHOT_RECT"] == "-1920,0,3840,1080"
-    assert "$env:IRIS_SHOT_RECT" in desktop._LOOK_PS and "1600" in desktop._LOOK_PS
-    monkeypatch.setattr(subprocess, "run",
-                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom"))
-    assert desktop._capture((0, 0, 1, 1)) == b""
-
-    def slow(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, 30)
-
-    monkeypatch.setattr(subprocess, "run", slow)
-    assert desktop._capture((0, 0, 1, 1)) == b""
-
-
 def test_look_at_screen_asks_the_model_and_reports_failures(monkeypatch):
     import urllib.error
 

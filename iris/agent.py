@@ -322,9 +322,15 @@ class Agent:
                 self.journal.log(event="answer", text=reply.text)
                 self._trim()
                 return reply.text
+            batch_failed = False  # an error/refused/declined result stops the rest of this reply's calls
             for call in reply.calls:
                 if self.cancel.is_set():
                     result = "cancelled by the user"  # cancelled while tools were running: none of them run
+                elif batch_failed:
+                    # one failed step means the whole batch is off; each skipped call still gets a tool message
+                    # (the model API needs one per call id) and its own journal line, but never runs and has no timing
+                    result = "skipped: an earlier step in this batch failed"
+                    self.journal.log(event="tool", tool=call.name, args=call.args, outcome="skipped")
                 else:
                     t0 = self.clock()
                     result = self._run(call)
@@ -335,6 +341,7 @@ class Agent:
                         self._slowest_tool, self._slowest_tool_ms = call.name, elapsed
                     # one entry per call; the request's timing keeps only its slowest, so this makes each tool visible
                     self.journal.log(event="tool_timing", tool=call.name, ms=round(elapsed * 1000))
+                    batch_failed = result.startswith(("error:", "refused:", "declined:"))
                 msg = {"role": "tool", "tool_call_id": call.id, "content": _wrap(result)}
                 if call.name.startswith("browser_"):
                     for old, text in pages:

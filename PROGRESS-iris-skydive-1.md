@@ -1,6 +1,6 @@
 - [x] K1. K1 screen capture without PowerShell (2506 passed in 105.25s)
 - [x] K2. K2 reflexes: fixed commands without the model (2596 passed in 103.69s)
-- [ ] K3. K3 actions report what changed
+- [x] K3. K3 actions report what changed (2606 passed in 108.56s)
 - [ ] K4. K4 a batch stops at the first failure
 - [ ] K5. K5 the user takes over
 - [ ] K6. K6 live benchmark and docs

@@ -31,6 +31,9 @@ class FakeWindow:
     def set_focus(self):
         self.focus_calls += 1
 
+    def descendants(self):
+        return []  # read_window (the before/after reads of press_keys) walks the controls; this one has none
+
     def type_keys(self, keys, **kw):
         self.keys.append(keys)
 
@@ -45,12 +48,13 @@ class FakeWindow:
 def fake_window(monkeypatch):
     win = FakeWindow()
     monkeypatch.setattr(tools, "_window", lambda title: win)
+    monkeypatch.setattr(tools, "_windows", lambda: [win])  # the window list read before and after the action
     return win
 
 
 # --- press_keys ---------------------------------------------------------------
 def test_press_keys_tier_is_confirm(fake_window):
-    assert tools.press_keys("Notepad", "^s") == "pressed '^s' in 'Notepad'"
+    assert tools.press_keys("Notepad", "^s") == "pressed '^s' in 'Notepad'\nafter: no visible change"
     assert fake_window.focus_calls == 1 and fake_window.keys == ["^s"]
 
 

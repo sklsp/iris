@@ -170,39 +170,42 @@ def _capture(area: tuple[int, int, int, int]) -> bytes:
     left, top, width, height = area
     factor = min(1.0, 1600 / max(width, height))
     size_w, size_h = max(1, int(width * factor)), max(1, int(height * factor))
-    u, g = windll.user32, windll.gdi32  # drawing calls live in gdi32; GetDC and ReleaseDC in user32
-    # CreateCompatibleDC and DeleteDC belong to user32 on a normal Windows; where a machine hides them there and
-    # gdi32 answers instead, take whichever DLL has the call.
-    create_dc = u.CreateCompatibleDC if hasattr(u, "CreateCompatibleDC") else g.CreateCompatibleDC
-    delete_dc = u.DeleteDC if hasattr(u, "DeleteDC") else g.DeleteDC
+    u, g = windll.user32, windll.gdi32  # GetDC and ReleaseDC live in user32, every drawing call in gdi32
     screen = u.GetDC(0)
     if not screen:
         return b""
-    mem = bmp = None
+    mem = bmp = old = None
     try:
-        mem = create_dc(screen)
+        mem = g.CreateCompatibleDC(screen)
         if not mem:
             return b""
         bmp = g.CreateCompatibleBitmap(screen, size_w, size_h)
         if not bmp:
             return b""
+        # StretchBlt draws into whatever bitmap the memory DC holds: select ours, or it lands in the DC's default
+        # 1x1 bitmap and the picture comes back black
+        old = g.SelectObject(mem, bmp)
+        ok = (g.SetStretchBltMode(mem, 4)  # HALFTONE: the smooth scaling GDI is known for
+              and g.StretchBlt(mem, 0, 0, size_w, size_h, screen, left, top, width, height, 0x00CC0020))
+        g.SelectObject(mem, old)  # GetDIBits wants the bitmap out of every DC
+        old = None
         info = _BitmapInfoHeader()
         info.biSize = sizeof(info)  # 40 bytes for BITMAPINFOHEADER
         info.biWidth, info.biHeight = size_w, -size_h  # negative height: rows go top down, no flip needed
         info.biPlanes, info.biBitCount = 1, 32  # 32 bits asks GetDIBits for BGRA pixels
         buf = (c_uint8 * (size_w * size_h * 4))()
-        if (not g.SetStretchBltMode(mem, 4)  # HALFTONE: the smooth scaling GDI is known for
-                or not g.StretchBlt(mem, 0, 0, size_w, size_h, screen, left, top, width, height, 0x00CC0020)
-                or g.GetDIBits(mem, bmp, 0, size_h, buf, byref(info), 0) == 0):
+        if not ok or g.GetDIBits(mem, bmp, 0, size_h, buf, byref(info), 0) == 0:
             return b""
         return _png(size_w, size_h, bytes(buf))
     except (OSError, AttributeError):  # a machine whose DLLs do not answer is a failure to capture like any other
         return b""
     finally:
+        if old:
+            g.SelectObject(mem, old)
         if bmp:
             g.DeleteObject(bmp)
         if mem:
-            delete_dc(mem)
+            g.DeleteDC(mem)
         if screen:  # nothing was taken when even GetDC failed, so there is nothing to give back either
             u.ReleaseDC(0, screen)
 

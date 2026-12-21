@@ -145,6 +145,31 @@ def test_a_reflex_whose_tool_is_not_installed_goes_to_the_model(tmp_path):
     assert agent.handle("what time is it") == "It is tea o'clock."
 
 
+
+def test_a_reflex_never_skips_a_question_when_its_tool_asks_first(tmp_path):
+    # A registry where media_key asks first (CONFIRM): the reflex must not run it straight away, so the request goes
+    # to the model and the tool only ever runs through the normal confirm path.
+    from iris.tools import CONFIRM
+
+    ran: list[dict[str, Any]] = []
+    def press(**kw: Any) -> str:
+        ran.append(kw)
+        return "pressed"
+
+    tools = {"media_key": Tool("media_key", "", {}, [], CONFIRM, press)}
+    seen: list[str] = []
+
+    class ScriptedLLM:
+        def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
+            seen.append(messages[-1]["content"])
+            return Reply("Ok.", [], {"role": "assistant", "content": "Ok."})
+
+    agent = Agent(cast(LMStudio, ScriptedLLM()), lambda q: True, Journal(tmp_path / "j.jsonl"), tools)
+    assert agent.handle("pauze") == "Ok."
+    assert seen == ["pauze"] and ran == []  # the model was asked; the CONFIRM tool never ran as a reflex
+    events = [json.loads(line)["event"] for line in (tmp_path / "j.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "reflex" not in events
+
 FRONT = "Notepad"
 # Every fixed phrase of the table, mapped by hand next to iris/reflex.py; a scroll takes the window in front.
 PHRASES: tuple[tuple[str, str, dict[str, str]], ...] = (  # the empty clock arguments need the annotation for mypy

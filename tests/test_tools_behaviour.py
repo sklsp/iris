@@ -423,6 +423,13 @@ def test_changes_reports_a_new_window():
     assert tools._changes(same, same, ["A", "B"], ["A", "B", "Calculator"]) == "new window: Calculator"
 
 
+def test_changes_keeps_exactly_25_lines_before_it_cuts():
+    after = "\n".join(["Window: Big"] + [f"L{i}" for i in range(25)])
+    assert tools._changes("Window: Big", after, [], []).splitlines() == [f"+ L{i}" for i in range(25)]
+    after26 = "\n".join(["Window: Big"] + [f"L{i}" for i in range(26)])
+    assert tools._changes("Window: Big", after26, [], []).splitlines()[-2:] == ["+ L24", "... (more)"]
+
+
 def test_changes_says_the_window_closed():
     assert tools._changes("Window: A", "", [], []) == "the window closed"
 

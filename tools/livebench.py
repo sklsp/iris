@@ -49,11 +49,25 @@ def scratch_env(home: Path) -> dict[str, str]:
     return env  # IRIS_OVERLAY is popped by main(): the overlay is a screen thing, this bench has no screen loop
 
 
+def _pid_windows(pid: int) -> list[Any]:
+    """That pid's titled top-level windows, found the way Iris finds windows (EnumWindows, not a UIA walk of every
+    window, which took 1.4 s a poll on a PC with a slow app open)."""
+    import ctypes
+
+    from iris.tools import _windows
+
+    out = []
+    for w in _windows():
+        owner = ctypes.c_ulong(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(w.handle, ctypes.byref(owner))
+        if owner.value == pid and (w.window_text() or "").strip():
+            out.append(w)
+    return out
+
+
 def edit_value(pid: int) -> str:
     """The text of the first Edit control in that pid's window ('' when there is none), read like iris/tools.py does."""
-    from pywinauto import Desktop
-
-    wins = [w for w in Desktop(backend="uia").windows(process=pid) if (w.window_text() or "").strip()]
+    wins = _pid_windows(pid)
     if not wins:
         return ""
     for c in wins[0].descendants():
@@ -67,11 +81,9 @@ def edit_value(pid: int) -> str:
 
 def wait_window(pid: int, timeout: float = 10.0) -> Any | None:
     """The first top-level window of that pid with a title (None after `timeout` seconds); polls every 0.25 s."""
-    from pywinauto import Desktop
-
     deadline = time.monotonic() + timeout
     while True:
-        wins = [w for w in Desktop(backend="uia").windows(process=pid) if (w.window_text() or "").strip()]
+        wins = _pid_windows(pid)
         if wins:
             return wins[0]
         if time.monotonic() >= deadline:

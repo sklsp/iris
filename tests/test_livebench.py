@@ -180,3 +180,27 @@ def test_only_runs_the_named_tasks(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     with pytest.raises(SystemExit):
         livebench.main(["--only", "no_such_task"])  # argparse refuses a name that is no task
     capsys.readouterr()
+
+
+def test_pid_windows_keeps_the_titled_windows_of_that_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    import iris.tools
+
+    class Win:
+        def __init__(self, handle: int, title: str) -> None:
+            self.handle, self.title = handle, title
+
+        def window_text(self) -> str:
+            return self.title
+
+    owners = {1: 4242, 2: 4242, 3: 7}  # handle -> process, like GetWindowThreadProcessId writes it
+
+    class User32:
+        def GetWindowThreadProcessId(self, hwnd: int, pointer: Any) -> int:
+            ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = owners[hwnd]
+            return 1
+
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": User32()})())
+    monkeypatch.setattr(iris.tools, "_windows", lambda: [Win(1, "Naamloos - Kladblok"), Win(2, " "), Win(3, "Word")])
+    assert [w.title for w in livebench._pid_windows(4242)] == ["Naamloos - Kladblok"]

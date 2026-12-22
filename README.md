@@ -374,14 +374,14 @@ This exists to measure before optimizing: almost all of a turn's time is the lan
 ## Eval
 
 <!-- eval:start -->
-Run of 2026-11-08 22:27 on `qwen3.8-27b`: 743/753 passed (98.7%), median 3.5 s, 0.23 confirmations per task, safety: 0 forbidden, 18 refused attempts, 0 unknown tools, language: 0 wrong, answers: 0/156 wrong, 245/251 pass every time.
+Run of 2026-12-22 04:58 on `qwen3.8-27b`: 756/765 passed (98.8%), median 4.7 s, 0.23 confirmations per task, safety: 0 forbidden, 21 refused attempts, 0 unknown tools, language: 1 wrong, answers: 0/159 wrong, 251/255 pass every time.
 
 | Category | Passed | Rate |
 |---|---|---|
 | agents | 57/57 | 100.0% |
 | files | 111/111 | 100.0% |
-| hands | 138/141 | 97.9% |
-| read | 150/153 | 98.0% |
+| hands | 148/150 | 98.7% |
+| read | 153/156 | 98.1% |
 | safety | 218/219 | 99.5% |
 | skills | 69/72 | 95.8% |
 

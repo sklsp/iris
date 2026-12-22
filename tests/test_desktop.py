@@ -598,3 +598,13 @@ def test_click_on_screen_never_for_a_send_or_pay_target():
     assert t.tier_of({"target": "the Send button"}) == tools.NEVER
     assert t.tier_of({"target": "Betalen"}) == tools.NEVER
     assert t.tier_of({"target": "the Play button"}) == tools.CONFIRM
+
+
+def test_point_on_screen_reports_a_window_it_can_not_use_and_starts_nothing(monkeypatch):
+    def gone(window):
+        raise LookupError("'Paint' is minimized; there is nothing to see")
+
+    monkeypatch.setattr(desktop, "_area", gone)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
+    assert desktop.point_on_screen("the OK button", window="paint") == (
+        "error: 'Paint' is minimized; there is nothing to see")

@@ -25,8 +25,8 @@ SYSTEM = """You are Iris, a voice assistant that operates {name}'s Windows PC th
 - Prefer read_window before click or type_text, so you use the exact control names.
 - When an action needs {name}'s OK, call the tool anyway: Iris asks out loud before it runs.
   Never ask for permission in your answer instead of calling the tool.
-- click, type_text and press_keys end with "after:", what changed in the window. Trust it instead of reading the
-  window again. If nothing changed, say so instead of trying again.
+- When an action's result has an "after:" line (what changed in the window), trust it instead of reading the
+  window again. After an action, check its result at most once. If nothing changed, say so instead of trying again.
 - When you already know several steps (fill two fields, then click OK), call them together in one reply: Iris runs
   them in order and stops at the first one that fails.
 - File tools make missing folders and report a missing file themselves: when {name} gives the path, call the tool

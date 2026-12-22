@@ -379,6 +379,7 @@ copies everything around the model instead, and measures each piece on a local m
 | What | Before | Now |
 |---|---|---|
 | A fixed command ("pauze", "harder", "scroll naar beneden", "hoe laat is het") | 2 to 26 s, 2 to 4 model calls | no model call: 3 ms plus the tool |
+| Finding a window (every click, type and read) | 1.4 s with a slow app open (UI Automation asks every window) | under 1 ms (EnumWindows), the one window used gets UIA |
 | Looking at the screen (capture only) | 0.5 to 0.9 s, the whole desktop | about 0.1 s, at most 1600 px wide |
 | End of speech to the answer, when Iris asks the model at your first 0.5 s pause | median 2.2 s | median 0.37 s (6 of 6 reused) |
 | Replacing a field's text (130 characters) | key by key, about 1.3 s | one call, 0.41 s including the check |

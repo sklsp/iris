@@ -361,10 +361,79 @@ def journal_today(today: str = "") -> str:
 
 
 # --- windows (UI Automation) --------------------------------------------------
-def _desktop() -> Any:
-    from pywinauto import Desktop
+def _title(hwnd: int, user32: Any) -> str:
+    """A window's title, read live through user32 (cheap): a title can change while Iris works (Notepad's '*')."""
+    import ctypes
 
-    return Desktop(backend="uia")
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _top_level(user32: Any = None, dwmapi: Any = None) -> list[int]:
+    """Every visible top-level window that is not cloaked (a suspended Store app keeps a visible but cloaked window),
+    in z-order, through EnumWindows. Listing them through UI Automation asked every window for its properties: 1.3 s
+    on a PC with one slow app (a game window), for every click or read; this takes about a millisecond."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = user32 or ctypes.windll.user32
+    dwmapi = dwmapi or ctypes.windll.dwmapi
+    found: list[int] = []
+
+    def visit(hwnd: int, _: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            cloaked = ctypes.c_int(0)  # stays 0 (shown) when DWMWA_CLOAKED can not be read, as without DWM
+            dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
+            if not cloaked.value:
+                found.append(int(hwnd))
+        return True
+
+    functype = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)  # CFUNCTYPE off Windows, for the tests
+    callback = functype(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit)  # kept alive until EnumWindows returns
+    user32.EnumWindows(callback, 0)
+    return found
+
+
+class _TopWindow:
+    """One top-level window: its title comes from user32 at once, the UI Automation wrapper (what reads, clicks and
+    types) is made only when something else is asked of it, so finding a window by title costs no UIA call."""
+
+    def __init__(self, hwnd: int, user32: Any = None, wrap: Callable[[int], Any] | None = None) -> None:
+        import ctypes
+
+        self.handle = hwnd
+        self._user32 = user32 or ctypes.windll.user32
+        self._wrap = wrap or _uia_wrapper
+        self._uia: Any = None
+
+    def window_text(self) -> str:
+        return _title(self.handle, self._user32)
+
+    def __getattr__(self, name: str) -> Any:
+        if self._uia is None:
+            self._uia = self._wrap(self.handle)
+        return getattr(self._uia, name)
+
+
+def _uia_wrapper(hwnd: int) -> Any:
+    """The same UIAWrapper pywinauto's Desktop(backend="uia").windows() would give for this window."""
+    from pywinauto.controls.uiawrapper import UIAWrapper
+    from pywinauto.uia_element_info import UIAElementInfo
+
+    return UIAWrapper(UIAElementInfo(hwnd))
+
+
+class _Desktop:
+    """What _windows asks: windows(), here from EnumWindows instead of a walk of the UI Automation tree."""
+
+    def windows(self) -> list[_TopWindow]:
+        return [_TopWindow(hwnd) for hwnd in _top_level()]
+
+
+def _desktop() -> Any:
+    return _Desktop()
 
 
 def _windows() -> list[Any]:

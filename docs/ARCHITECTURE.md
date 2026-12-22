@@ -144,9 +144,10 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is nine small paths, all covered by tests:
+The speed work is ten small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
+- Windows are found through EnumWindows (`_desktop` in `iris/tools.py`): visible, not cloaked, titles read live, and only the window a tool uses gets its UI Automation wrapper. Listing every window through UI Automation asked each one for its properties: 1.4 s per call on a PC with a slow app open, paid by every click, type and read.
 - Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
 - Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
 - A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).

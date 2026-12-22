@@ -16,6 +16,7 @@ from typing import Any
 from iris import config, reflex
 from iris.llm import LMStudio, Reply, ToolCall
 from iris.notes import find_notes
+from iris.overlay import TITLE as OVERLAY_TITLE
 from iris.registry import active_tools
 from iris.takeover import SCREEN_TOOLS, Watch
 from iris.tools import CONFIRM, NEVER, SAFE, Tool
@@ -23,6 +24,8 @@ from iris.tools import CONFIRM, NEVER, SAFE, Tool
 SYSTEM = """You are Iris, a voice assistant that operates {name}'s Windows PC through tools. Today is {today}.
 - Use tools to act; never claim you did something without a tool result that shows it.
 - Prefer read_window before click or type_text, so you use the exact control names.
+- A request may end with "(window in front: <title>)": the window {name} is looking at. "This", "here" and "this
+  window" mean that window; use its title as given instead of calling list_windows.
 - When an action needs {name}'s OK, call the tool anyway: Iris asks out loud before it runs.
   Never ask for permission in your answer instead of calling the tool.
 - When an action's result has an "after:" line (what changed in the window), trust it instead of reading the
@@ -229,7 +232,7 @@ class Agent:
                  tools: dict[str, Tool] | Callable[[], dict[str, Tool]] = active_tools, today: str | None = None,
                  clock: Callable[[], float] = time.perf_counter,
                  foreground: Callable[[], str] = reflex.foreground_title,
-                 watch: Watch | None = None):
+                 watch: Watch | None = None, context: bool = False):
         # a callable is asked again on every request, so a newly enabled plugin or approved skill needs no restart
         self.llm, self.confirm, self.journal, self._tools = llm, confirm, journal, tools
         self.clock = clock  # perf_counter in real use; tests pass a fake that steps by fixed amounts
@@ -238,6 +241,9 @@ class Agent:
         self.today = today  # a fixed date for the eval, whose fixtures are written for one day; None is the real date
         self.foreground = foreground  # what window a scroll reflex scrolls; tests pass a fixed title instead
         self.watch = watch  # takeover detection over the real mouse and keyboard; None keeps screen calls unchecked
+        # voice and text mode tell the model which window is in front ("close this"); off in the eval and the bench,
+        # whose fixtures must not depend on whatever window happens to be open
+        self.context = context
         self.tools = tools() if callable(tools) else tools
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)}]
         self.cancel = threading.Event()  # set from another thread (the overlay's cancel button) to stop this request
@@ -253,6 +259,21 @@ class Agent:
         self._prefetch: Prefetch | None = None  # the model's first step Agent.prefetch started, if one is waiting
         self._prefetched = False  # set when this request reuses it, so its timing entry can say "prefetched": true
 
+    def _front(self) -> str:
+        """The title of the window in front for the context line, or "" when context is off, there is none, or it is
+        one of Iris's own windows (the overlay never takes focus; the app window is where the user typed)."""
+        if not self.context:
+            return ""
+        try:
+            title = self.foreground().strip()
+        except Exception:  # a failing read of the screen must never break a request
+            return ""
+        return "" if title in (OVERLAY_TITLE, "Iris") else title[:120]
+
+    def _user_content(self, text: str, front: str) -> str:
+        """The request as the model reads it: the words, plus the window in front when there is one."""
+        return f"{text}\n(window in front: {front})" if front else text
+
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.
 
@@ -261,8 +282,10 @@ class Agent:
             return  # empty, a request already runs, or a fixed phrase: there is no model question to ask here
         tools = self._tools() if callable(self._tools) else self.tools  # refreshed like _handle refreshes them
         schemas = [t.schema() for t in tools.values()]
+        front = self._front()
+        user = {"role": "user", "content": self._user_content(text, front)}
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)},
-                                          *self.messages[1:], {"role": "user", "content": text}]
+                                          *self.messages[1:], user]
         holder: dict[str, Any] = {}
 
         def run() -> None:
@@ -273,7 +296,8 @@ class Agent:
 
         thread = threading.Thread(target=run, daemon=True)
         # a second prefetch replaces the first: its result is simply never used again
-        self._prefetch = (_prefetch_key(text), len(self.messages), thread, holder)
+        # the window in front is part of the key: a switch between the pause and the end of speech is a miss
+        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), thread, holder)
         thread.start()
 
     def handle(self, request: str) -> str:
@@ -313,7 +337,8 @@ class Agent:
             self.tools = self._tools()
         self._sizes.pop(id(self.messages[0]), None)
         self.messages[0] = {"role": "system", "content": system_prompt(today=self.today)}
-        self.messages.append({"role": "user", "content": request})
+        front = self._front()
+        self.messages.append({"role": "user", "content": self._user_content(request, front)})
         self._lang = _lang(request)  # confirm questions follow the language of the latest request
         self._granted = set()  # windows the user said yes to for this request: no question per click
         self.cancel.clear()
@@ -350,7 +375,7 @@ class Agent:
                 return answer
             # the tool failed in its own words: fall through to the model loop so it can make sense of that
         schemas = [t.schema() for t in self.tools.values()]
-        use_pf = pf is not None and _prefetch_key(request) == pf[0] and len(self.messages) - 1 == pf[1]
+        use_pf = pf is not None and _prefetch_key(request) + "\n" + front == pf[0] and len(self.messages) - 1 == pf[1]
         if pf is not None:
             # the history must be unchanged (plus this request's own user message), or the prefetched reply is stale;
             # a miss logs it too, so the journal shows how often the guess was wrong rather than only when right

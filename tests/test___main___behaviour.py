@@ -55,7 +55,8 @@ def _install_agent(monkeypatch, ask_confirm=False):
     """Patch Agent/LMStudio/Journal in the __main__ namespace; return a holder dict."""
     holder = {}
 
-    def agent_factory(llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
+    def agent_factory(llm, confirm, journal, watch=None, context=False):  # main passes a Watch too; the fake ignores it
+        holder["context"] = context  # main asks for the window-in-front context line in voice and text mode
         agent = FakeAgent(llm, confirm, journal)
         if ask_confirm:  # some tests exercise the confirm callback
             agent.ask_confirm = True
@@ -210,6 +211,7 @@ def test_text_mode_answers_requests_until_quit_word(tmp_path, monkeypatch, capsy
 
     agent = holder["agent"]
     assert agent.requests == ["what is 2+2"]
+    assert holder["context"] is True  # the model hears which window is in front in text mode too
     assert isinstance(agent.llm, FakeLM)
     assert agent.journal.path == journal_dir / "j.jsonl"
     assert journal_dir.is_dir(), "--journal parent directory must be created"
@@ -681,7 +683,7 @@ def test_a_request_cancelled_from_the_overlay_is_not_spoken(tmp_path, monkeypatc
                 self.cancel.set()  # the cancel button, clicked while the agent works
             return super().handle(request)
 
-    def agent_factory(llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
+    def agent_factory(llm, confirm, journal, watch=None, context=False):  # main passes a Watch too; the fake ignores it
         agents.append(CancellableAgent(llm, confirm, journal))
         return agents[-1]
 
@@ -869,7 +871,7 @@ def test_ctrl_c_while_busy_dumps_every_thread_and_reraises(tmp_path, monkeypatch
     class BusyAgent:
         """Its handle raises KeyboardInterrupt, like a Ctrl+C pressed while the agent works."""
 
-        def __init__(self, llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
+        def __init__(self, llm, confirm, journal, watch=None, context=False):  # main passes a Watch and context too
             self.journal = journal  # as in the real Agent; log_stt reads it before handle
 
         def handle(self, request):

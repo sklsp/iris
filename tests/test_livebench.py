@@ -142,4 +142,22 @@ def test_every_task_check_takes_answer_pid_and_journal_lines(monkeypatch: pytest
     failed every real run with a TypeError."""
     monkeypatch.setattr(livebench, "edit_value", lambda pid: "hallo wereld melk eieren brood")
     results = {t["name"]: t["check"]("Het is 05:03. appels", 4242, []) for t in livebench.TASKS}
-    assert results == {"type": True, "read": True, "replace": False, "scroll": True, "clock": True}
+    assert results == {"type": True, "read": True, "replace": False, "scroll": True, "clock": True,
+                       "front_read": True, "front_type": True}
+
+
+def test_make_agent_is_the_voice_setup_with_context_and_no_watch(monkeypatch: pytest.MonkeyPatch,
+                                                                 tmp_path: Path) -> None:
+    import iris.agent
+    import iris.llm
+
+    made: dict[str, Any] = {}
+
+    def fake_agent(llm: Any, confirm: Any, journal: Any, **kw: Any) -> str:
+        made.update(kw)
+        return "agent"
+
+    monkeypatch.setattr(iris.agent, "Agent", fake_agent)
+    monkeypatch.setattr(iris.llm, "LMStudio", lambda: "llm")
+    assert livebench.make_agent(tmp_path / "j.jsonl", lambda q: False) == "agent"
+    assert made == {"watch": None, "context": True}

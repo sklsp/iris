@@ -105,11 +105,12 @@ def confirm_for(title: str) -> Callable[[str], bool]:
 
 
 def make_agent(journal: Path, confirm: Callable[[str], bool]) -> Any:
-    """The real thing: the configured model, the real tools, no watch -- only this bench's confirm applies."""
+    """The real voice setup: the configured model, the real tools and the window-in-front context, but no watch
+    (the bench drives the screen itself); only this bench's confirm applies."""
     from iris.agent import Agent, Journal
     from iris.llm import LMStudio
 
-    return Agent(LMStudio(), confirm, Journal(journal), watch=None)
+    return Agent(LMStudio(), confirm, Journal(journal), watch=None, context=True)
 
 
 def _new_lines(journal: Path, offset: int) -> list[dict[str, Any]]:
@@ -150,6 +151,11 @@ TASKS: list[dict[str, Any]] = [
     {"name": "scroll", "text": "scroll naar beneden", "setup": "", "check": lambda answer, pid, new: _no_errors(new)},
     {"name": "clock", "text": "hoe laat is het", "setup": "",
      "check": lambda answer, _pid, _new: _has_time(answer)},
+    # "this window" tasks: only Iris's context line says which window is meant; run_task puts this Notepad in front
+    {"name": "front_read", "text": "Wat staat er in dit venster?", "setup": "lijstje: appels peren",
+     "check": lambda answer, _pid, _new: "appels" in (answer or "").lower()},
+    {"name": "front_type", "text": "Typ hier: hallo wereld", "setup": "",
+     "check": lambda answer, pid, _new: "hallo wereld" in edit_value(pid)},
 ]
 
 

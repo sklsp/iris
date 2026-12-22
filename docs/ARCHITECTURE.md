@@ -144,7 +144,7 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is eight small paths, all covered by tests:
+The speed work is nine small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
@@ -154,8 +154,9 @@ The speed work is eight small paths, all covered by tests:
 - Voice recording ends early on a reflex match: once speech has been heard, a 0.5 s pause is transcribed once and, if it names an exact phrase, the turn starts at that point instead of waiting for longer silence (`iris/voice.py`).
 - `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
 - The model can start its first step before the request is final: `Agent.prefetch` (`iris/agent.py`) runs one chat over the words said so far in a thread, and `handle` reuses that reply when the same words arrive over an untouched conversation; voice mode hands every mid-sentence pause to it through `VoiceSession.on_pause`, wired in `iris/__main__.py`.
+- In voice and text mode every request tells the model which window is in front (`Agent(context=True)` in `iris/__main__.py`): the words get one line `(window in front: <title>)`, so "close this" or "what does this say" needs no `list_windows`. Iris's own windows never count, and the eval and the bench run without it, so their fixtures never depend on what is open.
 
-Three more functions exist that the operator registers as tools by hand instead of the model calling them on its own: `wait_for` waits until a window or some text is there, `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on), and `point_on_screen` finds a target by the model's eyes like `click_on_screen` but only shows it with that same marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
+Three safe tools show and wait instead of acting: `wait_for` waits until a window or some text is there, `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on, laid out on the whole virtual screen so a monitor left of the primary works too), and `point_on_screen` finds a target by the model's eyes like `click_on_screen` but only shows it with that same marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
 
 Two benchmarks measure it. `tools/bench.py` runs the loop against a fake model (CI runs it; the numbers go in the log, never a gate). `python tools/livebench.py [--repeat 3] [--json]` measures the real model on real windows: per task it starts its own notepad.exe with subprocess.Popen, waits for that pid's window, drives and reads it through pywinauto, confirms only questions naming that Notepad, ends each Notepad by its own Popen handle (never by name), and prints median seconds and median model calls per task plus passes out of N. Run it yourself; nothing in CI or the tests starts a process or a model from it.
 

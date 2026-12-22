@@ -57,21 +57,25 @@ class Window:
 class Marker:
     """A started iris.pointer process: guide ends it by this handle when the step is done or times out."""
 
-    def __init__(self, argv: list[str]) -> None:
-        self.argv, self.ended = argv, False
+    def __init__(self, argv: list[str], windows: list[Any]) -> None:
+        self.argv, self.ended, self.windows = argv, False, windows
+        self.window = Window("Iris pointer", [])  # the real marker is a top-level window with this title
+        windows.append(self.window)
 
     def terminate(self) -> None:
         self.ended = True
+        self.windows.remove(self.window)  # its process ends, so its window goes
 
 
 @pytest.fixture
 def desk(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"windows": [], "markers": [], "t": 0.0, "user": []}
-    monkeypatch.setattr(tools, "_windows", lambda: list(state["windows"]))
+    # the desktop, not _windows: the real _windows must filter Iris's own marker windows out
+    monkeypatch.setattr(tools, "_desktop", lambda: type("Desk", (), {"windows": lambda self: list(state["windows"])})())
 
     def popen(argv: list[str], **kw: Any) -> Marker:
         assert kw == {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        m = Marker(argv)
+        m = Marker(argv, state["windows"])
         state["markers"].append(m)
         return m
 

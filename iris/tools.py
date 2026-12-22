@@ -437,10 +437,12 @@ def _desktop() -> Any:
 
 
 def _windows() -> list[Any]:
-    """The open top-level windows, without Iris's own overlay: it is no window to read, click or type into."""
+    """The open top-level windows, without Iris's own overlay and marker: they are no windows to read, click or type
+    into, and a marker that guide just showed must not look like the user's step (a new window)."""
     from iris.overlay import TITLE
+    from iris.pointer import TITLE as POINTER
 
-    return [w for w in _desktop().windows() if w.window_text() != TITLE]
+    return [w for w in _desktop().windows() if w.window_text() not in (TITLE, POINTER)]
 
 
 def list_windows() -> str:

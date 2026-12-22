@@ -15,6 +15,7 @@ from typing import Any
 
 from iris.overlay import Win32  # the window-style constants; see click_through() below
 
+TITLE = "Iris pointer"  # the marker's own window: list_windows skips it, and guide must not take it for the user's step
 MARGIN = 8     # px between the control's rectangle and the drawn frame
 BORDER = 4     # thickness of the drawn frame, in px
 LABEL_GAP = 6  # px between the frame and the label box
@@ -71,6 +72,7 @@ def run(tk: Any, user32: Any, left: int, top: int, width: int, height: int, seco
         with contextlib.suppress(Exception):  # blurry coordinates are better than no marker at all
             user32.SetProcessDPIAware()
     root = tk.Tk()
+    root.title(TITLE)  # Tk would call it "tk"; a known title keeps it out of Iris's own window list
     root.withdraw()  # Tk makes the real top-level window only when it is first mapped; build it out of sight
     root.overrideredirect(True)  # borderless: frame and label only, no title bar to click on
     root.configure(bg=KEY)

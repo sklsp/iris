@@ -38,7 +38,11 @@ class FakeAgent:
         self.journal = journal
         self.requests = []
         self.confirmed = []
+        self.prefetched = []  # Agent.prefetch records what the session hands it at a pause
         self.ask_confirm = False  # tests set this to exercise the confirm callback
+
+    def prefetch(self, text: str) -> None:
+        self.prefetched.append(text)
 
     def handle(self, request: str) -> str:
         self.requests.append(request)
@@ -97,6 +101,7 @@ class FakeSession:
 
     def __init__(self, script):
         self.script = list(script)
+        self.on_pause = None  # _main wires this to Agent.prefetch, see the wiring test below
         self.async_said = []
         self.async_panels = []
         self.blocking_said = []
@@ -694,6 +699,24 @@ def test_a_request_cancelled_from_the_overlay_is_not_spoken(tmp_path, monkeypatc
     assert agents[0].cancel is session.cancelled
     assert agents[0].requests == ["zoek iets lang", "hoe laat is het"]
     assert session.async_said == ["Ready.", "answer:hoe laat is het"]
+
+
+def test_voice_mode_wires_the_agents_prefetch_into_the_session(tmp_path, monkeypatch):
+    """The session's on_pause is the agent's prefetch: a pause mid-sentence starts one model step early."""
+    holder = _install_agent(monkeypatch)
+    session_holder = {}
+
+    def session_factory():
+        s = FakeSession(["hi there", "quit"])
+        session_holder["session"] = s
+        return s
+
+    monkeypatch.setattr(ivoice, "VoiceSession", session_factory)
+    monkeypatch.setattr(sys, "argv", ["iris", "--voice", "--journal", str(tmp_path / "j.jsonl")])
+
+    imain.main()
+
+    assert session_holder["session"].on_pause == holder["agent"].prefetch  # bound methods compare equal, not identical
 
 
 def test_app_subcommand_delegates(monkeypatch):

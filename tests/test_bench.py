@@ -1,4 +1,4 @@
-"""Tests for tools/bench.py: the screenshot and reflex measurements it makes."""
+"""Tests for tools/bench.py: the screenshot, reflex and prefetch measurements it makes."""
 
 import json
 import os
@@ -8,13 +8,17 @@ from tools import bench
 
 
 class _FakeTime:
-    """Hands out a fixed sequence of clock readings, one per call."""
+    """Hands out a fixed sequence of clock readings, one per call; sleeps are recorded, never taken."""
 
     def __init__(self, ticks):
         self.ticks = ticks
+        self.slept = []
 
     def perf_counter(self):
         return next(self.ticks)
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
 
 
 def test_screen_capture_reports_the_median_of_five_captures(tmp_path, monkeypatch):
@@ -66,3 +70,18 @@ def test_reflex_warms_up_twenty_then_reports_two_hundred_calls(tmp_path, monkeyp
     monkeypatch.setattr(bench, "time", _FakeTime(iter([0.0, 0.25] * 220)))
 
     assert bench.reflex(tmp_path) == {"median_ms": 250.0, "calls": 200}
+
+
+def test_prefetch_saving_reports_both_medians_with_the_hit_smaller(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # prefetch_saving() points every Iris file into scratch
+
+    t = _FakeTime(iter([0.0, 0.15] * 10 + [0.0, 0.4] * 10))  # ten hits that wait out 150 ms of thought left...
+    monkeypatch.setattr(bench, "time", t)                    # ...then ten direct runs paying the full 400 ms
+
+    out = bench.prefetch_saving(tmp_path)
+    assert set(out) == {"prefetched_median_ms", "direct_median_ms"}  # exactly the two numbers the JSON reports
+    assert out["prefetched_median_ms"] < out["direct_median_ms"]     # with a head start handle waits out less thought
+    assert out == {"prefetched_median_ms": 150.0, "direct_median_ms": 400.0}
+    # The fake model thinks once per chat call: ten in prefetch threads, ten more when no prefetch is there to reuse;
+    # a hit never pays for a second thought of its own, and each of the ten hits takes one head start.
+    assert t.slept.count(bench.THINK_S) == 20 and t.slept.count(bench.HEAD_START_S) == 10

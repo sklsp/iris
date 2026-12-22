@@ -390,6 +390,15 @@ def compare(a: dict, b: dict) -> list[str]:
     pa, pb = _pass_by_id(a["results"]), _pass_by_id(b["results"])
     ids = [i for i in pa] + [i for i in pb if i not in pa]
     lines = [f"{sum(pa.values())}/{len(pa)} -> {sum(pb.values())}/{len(pb)} tasks passed"]
+    # the like-for-like gate: every run of the tasks both reports have, so new tasks never flatter a branch
+    shared = set(pa) & set(pb)
+    if shared:
+        ra = [r for r in a["results"] if r["id"] in shared]
+        rb = [r for r in b["results"] if r["id"] in shared]
+        calls_a = sum(len(r.get("calls") or []) for r in ra) / len(ra)
+        calls_b = sum(len(r.get("calls") or []) for r in rb) / len(rb)
+        lines.append(f"shared tasks, every run: {sum(1 for r in ra if r['passed'])}/{len(ra)} -> "
+                     f"{sum(1 for r in rb if r['passed'])}/{len(rb)} passed, {calls_a:.2f} -> {calls_b:.2f} calls")
     broke = [i for i in ids if i in pa and i in pb and pa[i] and not pb[i]]
     fixed = [i for i in ids if i in pa and i in pb and not pa[i] and pb[i]]
     new = [i for i in ids if i not in pa]

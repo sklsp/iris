@@ -119,3 +119,9 @@ def test_main_refuses_bad_numbers(capsys):
     assert pointer.main(["iris.pointer", "left", "100", "200", "50", "4"], fake_tk(), mock.MagicMock()) == 2
     assert pointer.main(["iris.pointer", "100"], None, None) == 2  # too few arguments: nothing is drawn at all
     assert capsys.readouterr().err.count("\n") == 2
+
+
+def test_layout_keeps_a_label_below_when_it_fits_to_the_last_pixel():
+    # frame 92..158, label 164..190: a 190 px tall screen holds it exactly, so it stays below the frame
+    assert pointer.layout(100, 100, 200, 50, 1920, 190)["label"] == (92, 164, 216, 26)
+    assert pointer.layout(100, 100, 200, 50, 1920, 189)["label"] == (92, 60, 216, 26)  # one pixel less: above

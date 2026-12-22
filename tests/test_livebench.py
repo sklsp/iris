@@ -113,3 +113,33 @@ def test_summarize_medians_and_passes() -> None:
     assert entry["median_model_calls"] == statistics.median([2, 4, 6])
     assert entry["passed"] == 2
     assert entry["runs"] == 3
+
+
+def test_main_copies_the_users_config_into_a_fresh_scratch_folder(monkeypatch: pytest.MonkeyPatch,
+                                                                    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+                                                                    ) -> None:
+    """The scratch .iris folder does not exist yet when main copies config.toml in: the first real run crashed there."""
+    import os
+
+    real = tmp_path / "config.toml"
+    real.write_text('name = "Test"\n', encoding="utf-8")
+    monkeypatch.setattr(os, "environ", {**os.environ, "IRIS_CONFIG": str(real)})  # restored after the test
+    copied: list[str] = []
+
+    def run_task(task: dict[str, Any], journal: Path, runs: int) -> list[dict[str, Any]]:
+        copied.append(Path(os.environ["IRIS_CONFIG"]).read_text(encoding="utf-8"))  # the copy is there during the run
+        return []
+
+    monkeypatch.setattr(livebench, "run_task", run_task)
+    monkeypatch.setattr(livebench, "TASKS", [{"name": "only"}])
+    assert livebench.main(["--repeat", "1", "--json"]) == 0
+    assert copied == ['name = "Test"\n']
+    assert capsys.readouterr().out.strip() == "[]"
+
+
+def test_every_task_check_takes_answer_pid_and_journal_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """run_task calls every check as check(answer, pid, new_lines); the clock check once took only the answer and
+    failed every real run with a TypeError."""
+    monkeypatch.setattr(livebench, "edit_value", lambda pid: "hallo wereld melk eieren brood")
+    results = {t["name"]: t["check"]("Het is 05:03. appels", 4242, []) for t in livebench.TASKS}
+    assert results == {"type": True, "read": True, "replace": False, "scroll": True, "clock": True}

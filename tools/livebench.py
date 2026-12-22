@@ -148,7 +148,8 @@ TASKS: list[dict[str, Any]] = [
      "check": lambda answer, pid, _new: edit_value(pid) == "hallo wereld"},
     # the scroll task needs the Notepad in the foreground; run_task focuses it before asking
     {"name": "scroll", "text": "scroll naar beneden", "setup": "", "check": lambda answer, pid, new: _no_errors(new)},
-    {"name": "clock", "text": "hoe laat is het", "setup": "", "check": _has_time},
+    {"name": "clock", "text": "hoe laat is het", "setup": "",
+     "check": lambda answer, _pid, _new: _has_time(answer)},
 ]
 
 
@@ -223,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
             os.environ[key] = value
         os.environ.pop("IRIS_OVERLAY", None)
         if real_config.is_file() and str(real_config) != os.environ["IRIS_CONFIG"]:
+            Path(os.environ["IRIS_CONFIG"]).parent.mkdir(parents=True, exist_ok=True)  # the scratch .iris is new
             shutil.copyfile(real_config, os.environ["IRIS_CONFIG"])  # the model your normal Iris uses still answers
         journal = home / ".iris" / "journal.jsonl"
 

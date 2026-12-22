@@ -27,6 +27,12 @@
 - The dashboard's Settings tab has a "Start Iris in the tray at login" switch that writes or removes the Startup-folder entry (`/api/startup`); an installer build answers that it manages its own entry.
 - When `agents.toml` names a nightshift command, the dashboard's Repos tab shows the active run above the repo list (done and blocked counts, current item and minutes on it, last gate check); `/api/agents` carries it as a `nightshift` key.
 - The dashboard's nightshift line now starts with whether the supervisor is running or stopped and ends with how many minutes ago the run was last updated; older nightshift versions that report neither read as stopped with no age.
+- Skydive: screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`) instead of a PowerShell child process, so looking at the screen costs about one call, not a spawned shell.
+- Skydive: exact fixed phrases are answered by reflexes without any model call (`iris/reflex.py`); only safe tools appear there and anything looser still goes to the model.
+- Skydive: window actions (click, type_text, press_keys) report what changed with an `after:` line over a settled re-read of the window.
+- Skydive: a batch of tool calls stops at its first failed step; later steps never run on a stale state.
+- Skydive: take-over detection (`iris/takeover.py`) ends a request when you grab the mouse or keyboard back while Iris drives the screen.
+- Skydive: `python tools/livebench.py [--repeat 3] [--json]` measures Iris on the real model against Notepad windows it starts and kills itself; docs/ARCHITECTURE.md gains a "Skydive mode" section next to where the time goes.
 
 ## 1.0.0 (release date): steady, safer and measured
 

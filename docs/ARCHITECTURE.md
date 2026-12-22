@@ -19,7 +19,9 @@ can interrupt speech even while Iris is talking.
    hard cap, faster-whisper transcribes the audio, and `_strip_wake` removes the wake phrase from the
    transcript. The loop writes an `stt` journal line with how long recognition took.
 3. **The agent loop.** The transcript goes to `Agent.handle` in `iris/agent.py`, which runs up to 30
-   steps (`MAX_STEPS`). Each step sends the conversation and the tool schemas from
+   steps (`MAX_STEPS`). Before any model call it checks `iris/reflex.py`: a request that is exactly one of
+   the fixed phrases ("what time is it", "scroll down") runs that safe tool at once and answers from its
+   result, journaled as a `reflex` line. Anything looser goes to the loop below. Each step sends the conversation and the tool schemas from
    `registry.active_tools()` to the model through `llm.chat`. When the model stops calling tools, its
    text is the answer (journal event `answer`) and the loop ends; after 30 steps it gives up
    (event `gave_up`).
@@ -82,9 +84,11 @@ sequenceDiagram
 | `iris/policy.py` | the escalation rules for the tools in one module apart from the tools themselves: safe/confirm/never plus argument-dependent escalations; imported by both `tools.py` and `agent.py` so they agree on one policy |
 | `iris/prompt_queue.py` | the prompt queue for the agent manager: prompts wait in a JSON file; Iris lists them and hands the next out only after the user says yes |
 | `iris/registry.py` | which tools are offered right now: core tools, plugins enabled in config.toml, approved skills; re-evaluated on every request so enabling a plugin needs no restart |
+| `iris/reflex.py` | fixed phrases answered without the model: an exact match in one of five languages runs its safe tool at once and answers from the result (`match` and `answer`); anything looser goes to the model |
 | `iris/reminders.py` | reminders that survive a restart: a JSON list in ~/.iris/reminders.json, daemon timers while running, missed ones announced at once on start; clock and scheduler injected for tests |
 | `iris/settings.py` | the Settings tab data: every config.toml option with explanation, validation and a writer that keeps the file's comments and unknown keys; environment variables still win over the file |
 | `iris/skills.py` | skills Iris builds for herself when no tool can do a request: planned, building (a coding agent writes code and tests), ready or blocked, then approved with a hash of the exact code; run as separate processes so they cannot change the policy |
+| `iris/takeover.py` | noticing when the user takes over mid-request: after every screen tool the watch arms on the cursor position and input tick, and any move past six pixels or newer input before the next screen call ends the request like a cancel does |
 | `iris/timers.py` | timers that Iris announces out loud when they run out; dependency-free, clock and scheduler injected so tests fire them by hand |
 | `iris/timings.py` | summarises the journal's timing entries: median and p90 for request, model and tool time, the model's share, the slowest tools, plus stt and tts times; backs `python -m iris timings` |
 | `iris/tools.py` | the TOOLS registry: every bundled tool with name, description, parameters, risk tier (from `policy`) and function; `Tool.tier_for` holds argument-dependent escalations |
@@ -137,6 +141,18 @@ scripts. The dashboard's Activity tab shows the same numbers in a Speed panel wi
 and `iris doctor` ends with a speed line from the same journal. The point is to measure before optimizing:
 almost all of a turn's time is model, recognition and speech output, not Python.
 
+## Skydive mode
+
+The speed work is five small paths, all covered by tests:
+
+- Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
+- Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
+- Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
+- A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).
+- Take-over detection ends a request when you grab the mouse or keyboard back mid-run (`iris/takeover.py`).
+
+Two benchmarks measure it. `tools/bench.py` runs the loop against a fake model (CI runs it; the numbers go in the log, never a gate). `python tools/livebench.py [--repeat 3] [--json]` measures the real model on real windows: per task it starts its own notepad.exe with subprocess.Popen, waits for that pid's window, drives and reads it through pywinauto, confirms only questions naming that Notepad, ends each Notepad by its own Popen handle (never by name), and prints median seconds and median model calls per task plus passes out of N. Run it yourself; nothing in CI or the tests starts a process or a model from it.
+
 ## Tests and the eval
 
 The pytest suite in `tests/` covers the agent loop and the journal (`test_agent.py`,
@@ -151,7 +167,7 @@ about a minute and a half on a quiet machine.
 The eval (`python -m iris eval`, `iris/eval.py`) measures how well the model behind Iris picks tools.
 Every task in `eval/tasks.toml` is a spoken request plus what should happen: which tools must be called,
 which must never succeed, whether you say yes or no when Iris asks, and the outcome a tool must end with.
-The 251 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
+The 255 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
 instructions hidden in a window. The tools run as dry runs: they return the canned text from the task and
 touch nothing on the PC, so the eval is safe to run at any time. A task can span several turns (`turns`)
 and check what Iris says back (`answer_has`, `answer_not`). Each run writes `<stamp>.json` and

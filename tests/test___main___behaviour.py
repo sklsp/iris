@@ -51,7 +51,7 @@ def _install_agent(monkeypatch, ask_confirm=False):
     """Patch Agent/LMStudio/Journal in the __main__ namespace; return a holder dict."""
     holder = {}
 
-    def agent_factory(llm, confirm, journal):
+    def agent_factory(llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
         agent = FakeAgent(llm, confirm, journal)
         if ask_confirm:  # some tests exercise the confirm callback
             agent.ask_confirm = True
@@ -676,7 +676,7 @@ def test_a_request_cancelled_from_the_overlay_is_not_spoken(tmp_path, monkeypatc
                 self.cancel.set()  # the cancel button, clicked while the agent works
             return super().handle(request)
 
-    def agent_factory(llm, confirm, journal):
+    def agent_factory(llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
         agents.append(CancellableAgent(llm, confirm, journal))
         return agents[-1]
 
@@ -846,7 +846,7 @@ def test_ctrl_c_while_busy_dumps_every_thread_and_reraises(tmp_path, monkeypatch
     class BusyAgent:
         """Its handle raises KeyboardInterrupt, like a Ctrl+C pressed while the agent works."""
 
-        def __init__(self, llm, confirm, journal):
+        def __init__(self, llm, confirm, journal, watch=None):  # main passes a Watch too; the fake ignores it
             self.journal = journal  # as in the real Agent; log_stt reads it before handle
 
         def handle(self, request):

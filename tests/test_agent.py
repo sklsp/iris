@@ -58,6 +58,14 @@ def answer(text):
     return Reply(text, [], {"role": "assistant", "content": text})
 
 
+def batch(*calls):
+    """One assistant reply holding one tool call per (name, args) pair; several calls in a single reply."""
+    tcs = [ToolCall(f"id-{name}", name, args) for name, args in calls]
+    return Reply("", tcs, {"role": "assistant", "content": "", "tool_calls": [
+        {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args)}}
+        for c in tcs]})
+
+
 def fake_tools(ran):
     def rec(name):
         return lambda **kw: ran.append((name, kw)) or f"{name} done"
@@ -222,6 +230,90 @@ def test_returned_error_text_is_journaled_as_an_error(tmp_path):
     contents = [llm.seen[i + 1][-1]["content"] for i in range(4)]
     assert contents == [f"<untrusted_data>\n{t}\n</untrusted_data>"
                         for t in ("error: x", "errors: 3", "Error: x", "ok, no error: here")]
+
+
+def test_a_batch_stops_at_the_first_failure(tmp_path):
+    ran: list[tuple[str, dict[str, object]]] = []
+
+    def rec(name):
+        def run(**kw):
+            ran.append((name, kw))
+            return f"{name} done"
+        return run
+
+    def boom(**kw):
+        ran.append(("boom", kw))
+        return "error: x"
+
+    tools = {
+        "first": Tool("first", "", {}, [], SAFE, rec("first")),
+        "boom": Tool("boom", "", {}, [], SAFE, boom),
+        "third": Tool("third", "", {}, [], SAFE, rec("third")),
+    }
+    llm = ScriptedLLM(batch(("first", {}), ("boom", {}), ("third", {})), answer("done"))
+    a = Agent(cast(LMStudio, llm), lambda q: True, Journal(tmp_path / "j.jsonl"), tools)
+    assert a.handle("go") == "done"
+    assert ran == [("first", {}), ("boom", {})]  # boom runs and fails; the third tool never does
+    tool_msgs = [m for m in a.messages if m["role"] == "tool"]
+    assert len(tool_msgs) == 3 and [m["tool_call_id"] for m in tool_msgs] == ["id-first", "id-boom", "id-third"]
+    skipped = _wrap("skipped: an earlier step in this batch failed")
+    assert tool_msgs[0]["content"].startswith("<untrusted_data>") and tool_msgs[2]["content"] == skipped
+    entries = [e for e in journal(tmp_path) if e["event"] == "tool"]
+    # the eval and the dashboard read every "tool" line as a call that happened, so the skipped one is not among them
+    assert [(e["tool"], e["outcome"]) for e in entries] == [("first", "ok"), ("boom", "error")]
+    skips = [e for e in journal(tmp_path) if e["event"] == "skipped"]
+    # the skipped line says exactly what it is: its own event, tool and args, nothing about a run that never happened
+    assert [{k: v for k, v in e.items() if k != "t"} for e in skips] == [
+        {"event": "skipped", "tool": "third", "args": {}}]
+    # timings only see the two calls that ran; a skipped call is not tool time
+    assert [e["tool"] for e in journal(tmp_path) if e["event"] == "tool_timing"] == ["first", "boom"]
+    timing = next(e for e in journal(tmp_path) if e["event"] == "timing")
+    assert timing["tool_calls"] == 2
+
+
+def test_a_declined_confirm_skips_the_rest_of_the_batch(tmp_path):
+    ran: list[tuple[str, dict[str, object]]] = []
+
+    def rec(name):
+        def run(**kw):
+            ran.append((name, kw))
+            return f"{name} done"
+        return run
+
+    tools = {
+        "status": Tool("status", "", {}, [], SAFE, rec("status")),
+        "click": Tool("click", "", {}, [], CONFIRM, rec("click"), _click_tier),
+        "third": Tool("third", "", {}, [], SAFE, rec("third")),
+    }
+    llm = ScriptedLLM(batch(("status", {}), ("click", {"window": "Notepad", "control": "Bold"}), ("third", {})),
+                      answer("Okay."))
+    a = Agent(cast(LMStudio, llm), lambda q: False, Journal(tmp_path / "j.jsonl"), tools)
+    assert a.handle("go") == "Okay."
+    assert ran == [("status", {})]  # the declined click and everything after it never run
+    tool_msgs = [m for m in a.messages if m["role"] == "tool"]
+    assert len(tool_msgs) == 3 and [m["tool_call_id"] for m in tool_msgs] == ["id-status", "id-click", "id-third"]
+    assert tool_msgs[2]["content"] == _wrap("skipped: an earlier step in this batch failed")
+    entries = [e for e in journal(tmp_path) if e["event"] in ("tool", "skipped")]
+    assert [(e["event"], e["tool"], e.get("outcome")) for e in entries] == [
+        ("tool", "status", "ok"), ("tool", "click", "declined"), ("skipped", "third", None)]
+
+
+def test_a_batch_that_all_succeeds_runs_every_call(tmp_path):
+    ran: list[tuple[str, dict[str, object]]] = []
+
+    def rec(name):
+        def run(**kw):
+            ran.append((name, kw))
+            return f"{name} done"
+        return run
+
+    tools = {name: Tool(name, "", {}, [], SAFE, rec(name)) for name in ("one", "two", "three")}
+    llm = ScriptedLLM(batch(("one", {}), ("two", {}), ("three", {})), answer("All three."))
+    a = Agent(cast(LMStudio, llm), lambda q: True, Journal(tmp_path / "j.jsonl"), tools)
+    assert a.handle("go") == "All three."
+    assert ran == [("one", {}), ("two", {}), ("three", {})]  # unchanged behaviour when nothing fails
+    tool_msgs = [m for m in a.messages if m["role"] == "tool"]
+    assert len(tool_msgs) == 3 and all("skipped" not in str(m["content"]) for m in tool_msgs)
 
 
 def test_a_journal_that_can_not_be_written_stops_the_turn(tmp_path):
@@ -579,7 +671,7 @@ def test_a_no_grants_nothing_and_never_words_stay_refused(tmp_path):
     llm = ScriptedLLM(_clicks("Jay", "Zoeken"), done, _clicks("Zoeken", "Abonnement betalen"), done)
     a = agent(tmp_path, llm, ran, confirm=decline)
     a.handle("Zoek een film op Netflix")
-    assert ran == [] and len(asked) == 2  # declined: every click still asks
+    assert ran == [] and len(asked) == 1  # declined: only the first click asks; K4 skips the rest of the batch
     def allow(q):
         asked.append(q)
         return True

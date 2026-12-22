@@ -3,12 +3,14 @@ plus opening email drafts and looking at the screen."""
 
 import os
 import re
+import struct
 import subprocess
-import tempfile
 import urllib.error
+import zlib
 from collections.abc import Callable
-from ctypes import windll
+from ctypes import Structure, byref, c_int32, c_uint8, c_uint16, c_uint32, sizeof, windll
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import quote
 
 from iris import files, llm
@@ -109,30 +111,43 @@ def screenshot(path: str = "") -> str:
     return f"saved {p}"
 
 
-# The same capture at physical pixels, of the rectangle in IRIS_SHOT_RECT ("left,top,width,height"), scaled down to at
-# most 1600 pixels on the longest side so a look stays a few thousand tokens.
-_LOOK_PS = (
-    "Add-Type -AssemblyName System.Drawing;"
-    "Add-Type -Name Dpi -Namespace Iris -MemberDefinition "
-    "'[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();';"
-    "[Iris.Dpi]::SetProcessDPIAware() | Out-Null;"
-    "$r = $env:IRIS_SHOT_RECT.Split(',');"
-    "$b = New-Object System.Drawing.Rectangle ([int]$r[0]), ([int]$r[1]), ([int]$r[2]), ([int]$r[3]);"
-    "$full = New-Object System.Drawing.Bitmap $b.Width, $b.Height;"
-    "$g = [System.Drawing.Graphics]::FromImage($full);"
-    "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $full.Size);"
-    "$s = [Math]::Min(1.0, 1600 / [Math]::Max($b.Width, $b.Height));"
-    "$out = New-Object System.Drawing.Bitmap ([int]($b.Width * $s)), ([int]($b.Height * $s));"
-    "$g2 = [System.Drawing.Graphics]::FromImage($out); $g2.InterpolationMode = 'HighQualityBicubic';"
-    "$g2.DrawImage($full, 0, 0, $out.Width, $out.Height);"
-    "$out.Save($env:IRIS_SHOT_PATH, [System.Drawing.Imaging.ImageFormat]::Png);"
-    "$g.Dispose(); $g2.Dispose(); $full.Dispose(); $out.Dispose()"
-)
+class _BitmapInfoHeader(Structure):
+    """The BITMAPINFOHEADER GetDIBits needs to know what kind of bitmap it is being handed."""
+
+    _fields_: ClassVar[list[tuple[str, type]]] = [("biSize", c_uint32), ("biWidth", c_int32),
+                                                  ("biHeight", c_int32), ("biPlanes", c_uint16),
+                                                  ("biBitCount", c_uint16), ("biCompression", c_uint32),
+                                                  ("biSizeImage", c_uint32), ("biXPelsPerMeter", c_int32),
+                                                  ("biYPelsPerMeter", c_int32), ("biClrUsed", c_uint32),
+                                                  ("biClrImportant", c_uint32)]
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    """One PNG chunk: the length of the data, the tag, the data and a crc32 over the tag and the data."""
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+
+def _png(width: int, height: int, bgra: bytes) -> bytes:
+    """A PNG of 32-bit BGRA pixels with the standard library alone: RGB, 8 bits a channel, one filter byte per row.
+
+    The rows are zlib level 1, quick and small enough for a screen; BGRA becomes RGB with bytearray slices
+    rather than a loop over every pixel."""
+    rgb = bytearray(width * height * 3)
+    rgb[0::3] = bgra[2::4]  # red
+    rgb[1::3] = bgra[1::4]  # green
+    rgb[2::3] = bgra[0::4]  # blue
+    raw = bytearray()
+    for y in range(height):  # the filter byte is 0, none: every row follows it unchanged
+        raw += b"\x00" + rgb[y * width * 3:(y + 1) * width * 3]
+    return (b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 1))
+            + _png_chunk(b"IEND", b""))
 
 
 def _area(window: str) -> tuple[int, int, int, int]:
     """(left, top, width, height) in physical pixels: one window brought to the front, else every screen."""
-    windll.user32.SetProcessDPIAware()  # physical pixels, the same ones PowerShell captures and the mouse moves in
+    windll.user32.SetProcessDPIAware()  # physical pixels, the same ones GDI captures and the mouse moves in
     if not window:
         m = windll.user32.GetSystemMetrics
         return m(76), m(77), m(78), m(79)  # the virtual screen: every monitor
@@ -147,15 +162,52 @@ def _area(window: str) -> tuple[int, int, int, int]:
 
 
 def _capture(area: tuple[int, int, int, int]) -> bytes:
-    with tempfile.TemporaryDirectory() as tmp:
-        shot = Path(tmp) / "look.png"
-        env = {**os.environ, "IRIS_SHOT_PATH": str(shot), "IRIS_SHOT_RECT": ",".join(map(str, area))}
-        try:
-            p = subprocess.run(["powershell", "-NoProfile", "-Command", _LOOK_PS], env=env,
-                               capture_output=True, text=True, timeout=30)
-            return shot.read_bytes() if p.returncode == 0 else b""
-        except (subprocess.TimeoutExpired, OSError):
+    """The area as a PNG of the screen, in process through GDI: no shell, well under a second.
+
+    Scaled down to at most 1600 pixels on the longest side so a look stays a few thousand tokens; the bitmap is
+    made at that size straight away and StretchBlt draws it with HALFTONE, so even a big screen costs one blit.
+    As before, any failure gives b""."""
+    left, top, width, height = area
+    factor = min(1.0, 1600 / max(width, height))
+    size_w, size_h = max(1, int(width * factor)), max(1, int(height * factor))
+    u, g = windll.user32, windll.gdi32  # GetDC and ReleaseDC live in user32, every drawing call in gdi32
+    screen = u.GetDC(0)
+    if not screen:
+        return b""
+    mem = bmp = old = None
+    try:
+        mem = g.CreateCompatibleDC(screen)
+        if not mem:
             return b""
+        bmp = g.CreateCompatibleBitmap(screen, size_w, size_h)
+        if not bmp:
+            return b""
+        # StretchBlt draws into whatever bitmap the memory DC holds: select ours, or it lands in the DC's default
+        # 1x1 bitmap and the picture comes back black
+        old = g.SelectObject(mem, bmp)
+        ok = (g.SetStretchBltMode(mem, 4)  # HALFTONE: the smooth scaling GDI is known for
+              and g.StretchBlt(mem, 0, 0, size_w, size_h, screen, left, top, width, height, 0x00CC0020))
+        g.SelectObject(mem, old)  # GetDIBits wants the bitmap out of every DC
+        old = None
+        info = _BitmapInfoHeader()
+        info.biSize = sizeof(info)  # 40 bytes for BITMAPINFOHEADER
+        info.biWidth, info.biHeight = size_w, -size_h  # negative height: rows go top down, no flip needed
+        info.biPlanes, info.biBitCount = 1, 32  # 32 bits asks GetDIBits for BGRA pixels
+        buf = (c_uint8 * (size_w * size_h * 4))()
+        if not ok or g.GetDIBits(mem, bmp, 0, size_h, buf, byref(info), 0) == 0:
+            return b""
+        return _png(size_w, size_h, bytes(buf))
+    except (OSError, AttributeError):  # a machine whose DLLs do not answer is a failure to capture like any other
+        return b""
+    finally:
+        if old:
+            g.SelectObject(mem, old)
+        if bmp:
+            g.DeleteObject(bmp)
+        if mem:
+            g.DeleteDC(mem)
+        if screen:  # nothing was taken when even GetDC failed, so there is nothing to give back either
+            u.ReleaseDC(0, screen)
 
 
 def _ask(png: bytes, ask: Callable[[bytes, str], str], text: str) -> str:

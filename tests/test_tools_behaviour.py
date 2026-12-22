@@ -306,7 +306,7 @@ def test_click_invokes_when_supported(monkeypatch):
     ok = FakeControl(text="OK", kind="Button")
     _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [ok])]))
 
-    assert tools.click("notepad", "ok") == "clicked Button 'OK'"
+    assert tools.click("notepad", "ok") == "clicked Button 'OK'\nafter: no visible change"
     assert ok.invoke_calls == 1 and ok.click_input_calls == 0
 
 
@@ -314,7 +314,7 @@ def test_click_falls_back_to_real_click_when_invoke_fails(monkeypatch):
     stubborn = FakeControl(text="Go", kind="Button", invoke_fails=True)
     _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [stubborn])]))
 
-    assert tools.click("notepad", "go") == "clicked Button 'Go'"
+    assert tools.click("notepad", "go") == "clicked Button 'Go'\nafter: no visible change"
     assert stubborn.invoke_calls == 1 and stubborn.click_input_calls == 1
 
 
@@ -327,7 +327,8 @@ def test_a_partial_name_never_clicks_or_types_into_a_send_pay_or_password_contro
     with pytest.raises(LookupError, match="use its full name"):
         tools.type_text("mail", "x", into="Wacht")
     assert send.invoke_calls == 0 and send.click_input_calls == 0 and field.keys == []
-    assert tools.click("mail", "Send") == "clicked Button 'Send'"  # named in full, the tier saw it (and said NEVER)
+    # named in full, the tier saw it (and said NEVER)
+    assert tools.click("mail", "Send") == "clicked Button 'Send'\nafter: no visible change"
 
 
 def test_type_text_escapes_and_targets_named_field(monkeypatch):
@@ -337,7 +338,7 @@ def test_type_text_escapes_and_targets_named_field(monkeypatch):
 
     out = tools.type_text("notepad", "hi {x}", into="name", replace=True)
 
-    assert out == "typed 6 characters into 'name'"
+    assert out == "typed 6 characters into 'name'\nafter: no visible change"
     assert win.focus_calls == 1
     assert field.keys == [("^a{BACKSPACE}", {}),
                           ("hi {{}x{}}", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
@@ -349,8 +350,124 @@ def test_type_text_without_into_types_into_the_window(monkeypatch):
 
     out = tools.type_text("notepad", "plain")
 
-    assert out == "typed 5 characters into 'Notepad'"
+    assert out == "typed 5 characters into 'Notepad'\nafter: no visible change"
     assert win.keys == [("plain", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+# --- _settled / _changes (actions report what changed) --------------------------
+def test_settled_stops_when_two_reads_match():
+    answers = ["a", "b", "b"]
+    asked: list[str] = []
+
+    def fake_read(title):
+        asked.append(title)
+        return answers[len(asked) - 1]
+
+    out = tools._settled("Notepad", read=fake_read, sleep=lambda s: None, clock=lambda: 0.0)
+
+    assert out == "b"
+    assert asked == ["Notepad", "Notepad", "Notepad"]  # three reads: a, then b twice in a row
+
+
+def test_settled_gives_up_after_1_5_seconds_when_the_window_never_settles():
+    class FakeClock:  # advances 0.5 s on every call, so the loop ends by time alone
+        def __init__(self):
+            self.t = 100.0
+
+        def __call__(self):
+            now = self.t
+            self.t += 0.5
+            return now
+
+    asked: list[int] = []
+
+    def fake_read(title):
+        asked.append(len(asked) + 1)
+        return f"frame {len(asked)}"  # never the same twice, so equality can never end the loop
+
+    out = tools._settled("Notepad", read=fake_read, sleep=lambda s: None, clock=FakeClock())
+
+    assert out == "frame 3"  # the first read plus two more before the 1.5 s ran out
+    assert len(asked) == 3
+
+
+def test_settled_returns_empty_when_the_window_is_gone():
+    def gone(title):
+        raise LookupError("no window whose title contains 'Notepad'")
+
+    assert tools._settled("Notepad", read=gone, sleep=lambda s: None, clock=lambda: 0.0) == ""
+
+
+def test_settled_returns_empty_when_the_window_vanishes_midway():
+    calls: list[str] = []
+
+    def gone_after_first_read(title):
+        calls.append(title)
+        if len(calls) == 1:
+            return "Window: Notepad"
+        raise LookupError("no window")
+
+    assert tools._settled("Notepad", read=gone_after_first_read, sleep=lambda s: None, clock=lambda: 0.0) == ""
+
+
+def test_changes_lists_added_and_removed_lines():
+    before = "Window: A\nButton: OK"
+    after = "Window: A\nButton: Go\nEdit: Name = 'hi'"
+
+    assert tools._changes(before, after, ["A"], ["A"]) == "+ Button: Go\n+ Edit: Name = 'hi'\n- Button: OK"
+
+
+def test_changes_reports_a_new_window():
+    same = "Window: A"
+
+    assert tools._changes(same, same, ["A", "B"], ["A", "B", "Calculator"]) == "new window: Calculator"
+
+
+def test_changes_keeps_exactly_25_lines_before_it_cuts():
+    after = "\n".join(["Window: Big"] + [f"L{i}" for i in range(25)])
+    assert tools._changes("Window: Big", after, [], []).splitlines() == [f"+ L{i}" for i in range(25)]
+    after26 = "\n".join(["Window: Big"] + [f"L{i}" for i in range(26)])
+    assert tools._changes("Window: Big", after26, [], []).splitlines()[-2:] == ["+ L24", "... (more)"]
+
+
+def test_changes_says_the_window_closed():
+    assert tools._changes("Window: A", "", [], []) == "the window closed"
+
+
+def test_changes_names_the_new_title_when_the_window_was_renamed():
+    # Notepad after a save: the old title is gone and the window comes back under the file's name
+    assert tools._changes("Window: Naamloos - Kladblok", "", ["Naamloos - Kladblok"],
+                          ["boodschappen.txt - Kladblok"]) == (
+        "the window closed\nnew window: boodschappen.txt - Kladblok")
+
+
+def test_changes_says_no_visible_change():
+    same = "Window: A\nButton: OK"
+
+    assert tools._changes(same, same, ["A"], ["A"]) == "no visible change"
+
+
+def test_changes_caps_at_25_lines_then_says_more():
+    before = "Window: Big"
+    after = "\n".join(["Window: Big"] + [f"L{i}" for i in range(30)])
+
+    out = tools._changes(before, after, ["Big"], ["Big"])
+
+    assert out.splitlines() == [f"+ L{i}" for i in range(25)] + ["... (more)"]
+
+
+def test_click_reports_what_the_window_gained(monkeypatch):
+    go = FakeControl(text="Go", kind="Button")
+    win = FakeWindow("Notepad", [go])
+    _install_desktop(monkeypatch, FakeDesktop([win]))
+
+    def invoke():  # the click makes the app add a control, as saving does
+        go.invoke_calls += 1
+        win.controls.append(FakeControl(text="Saved", kind="Text"))
+
+    monkeypatch.setattr(go, "invoke", invoke)
+
+    assert tools.click("notepad", "go") == "clicked Button 'Go'\nafter: + Text: Saved"
 
 
 def test_escape_keys_wraps_every_special_character():
@@ -445,7 +562,8 @@ def test_control_accepts_a_name_copied_with_its_kind_from_read_window(monkeypatc
     _install_desktop(monkeypatch, FakeDesktop([win]))
 
     assert tools._control(win, "ListItem: Blank document") is item
-    assert tools.click("word", "ListItem: Blank document") == "clicked ListItem 'Blank document'"
+    assert tools.click("word", "ListItem: Blank document") == (
+        "clicked ListItem 'Blank document'\nafter: no visible change")
 
 
 def test_a_name_that_really_starts_with_a_kind_word_still_matches_first(monkeypatch):
@@ -473,4 +591,4 @@ def test_a_kind_prefix_never_hides_a_send_control(monkeypatch):
     with pytest.raises(LookupError, match="use its full name"):
         tools.click("mail", "Button: Sen")  # the stripped name would press Send; the tier saw only "Sen"
     assert send.invoke_calls == 0 and send.click_input_calls == 0
-    assert tools.click("mail", "Button: Send") == "clicked Button 'Send'"
+    assert tools.click("mail", "Button: Send") == "clicked Button 'Send'\nafter: no visible change"

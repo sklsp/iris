@@ -58,7 +58,7 @@ def test_click_falls_back_to_a_real_click_when_invoke_is_not_supported(monkeypat
     monkeypatch.setattr(stubborn, "invoke", invoke)
     _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [stubborn])]))
 
-    assert tools.click("notepad", "go") == "clicked Button 'Go'"
+    assert tools.click("notepad", "go") == "clicked Button 'Go'\nafter: no visible change"
     assert stubborn.invoke_calls == 1 and stubborn.click_input_calls == 1
 
 
@@ -74,7 +74,7 @@ def test_click_falls_back_on_pywinauto_s_own_missing_pattern_error(monkeypatch):
     monkeypatch.setattr(plain, "invoke", invoke)
     _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [plain])]))
 
-    assert tools.click("notepad", "go") == "clicked Button 'Go'"
+    assert tools.click("notepad", "go") == "clicked Button 'Go'\nafter: no visible change"
     assert plain.click_input_calls == 1
 
 

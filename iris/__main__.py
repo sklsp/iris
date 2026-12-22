@@ -327,7 +327,9 @@ def _main() -> None:
 
         browser.watch(say)  # the browser's Allow question comes now, once, not in the middle of a request
 
-    agent = Agent(LMStudio(), confirm, Journal(Path(a.journal)))
+    from iris.takeover import Watch, cursor_pos, last_input_tick
+
+    agent = Agent(LMStudio(), confirm, Journal(Path(a.journal)), watch=Watch(cursor_pos, last_input_tick))
     if session is not None:
         session.on_spoken = partial(log_tts, agent.journal)  # each answer's first-sound time goes to the journal
     cancelled = getattr(session, "cancelled", None)  # set by the overlay's cancel button, see VoiceSession.cancel

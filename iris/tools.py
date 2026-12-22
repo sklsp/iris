@@ -443,8 +443,49 @@ def _named_in_full(given: str, found: Any) -> None:
         raise LookupError(f"{given!r} matches the control {full!r}; use its full name")
 
 
+def _settled(title: str, read: Callable[[str], str] = read_window, sleep: Callable[[float], object] = time.sleep,
+             clock: Callable[[], float] = time.monotonic) -> str:
+    """Read a window until two reads in a row are equal or 1.5 s have passed, so an action is judged on the screen at
+    rest and not mid-animation; "" when the window is gone (its read raises LookupError)."""
+    try:
+        last = read(title)
+    except LookupError:
+        return ""
+    start = clock()
+    while clock() - start < 1.5:
+        sleep(0.15)
+        try:
+            nxt = read(title)
+        except LookupError:
+            return ""
+        if nxt == last:
+            return nxt
+        last = nxt
+    return last
+
+
+def _changes(before: str, after: str, windows_before: list[str], windows_after: list[str]) -> str:
+    """What an action visibly changed: lines a window gained or lost between two reads and new window titles. The
+    model acts blind, so it needs to hear the result of its click; capped at 25 lines to stay readable."""
+    news = [f"new window: {t}" for t in windows_after if t not in windows_before]
+    if after == "":
+        # gone by its old title: closed, or renamed (Notepad after a save); a new title in the list says which
+        return "\n".join(["the window closed", *news])
+    before_lines = before.splitlines()
+    after_lines = after.splitlines()
+    lines = [f"+ {line}" for line in after_lines if line not in before_lines]
+    lines += [f"- {line}" for line in before_lines if line not in after_lines]
+    lines += news
+    if len(lines) > 25:
+        lines = [*lines[:25], "... (more)"]
+    return "\n".join(lines) or "no visible change"
+
+
 def click(window: str, control: str) -> str:
-    """Click a control in a window by name, using Invoke when the control supports it and a real click otherwise."""
+    """Click a control in a window by name, using Invoke when the control supports it and a real click otherwise.
+    The result ends with an "after:" line that says what visibly changed."""
+    before = read_window(window)  # raises LookupError when the window is gone, exactly as _window below would
+    titles_before = [w.window_text() for w in _windows()]
     c = _control(_window(window), control)
     _named_in_full(control, c)
     try:
@@ -455,7 +496,8 @@ def click(window: str, control: str) -> str:
         if unsupported or "not supported" in text or "pattern" in text:  # pywinauto's error has no message
             c.click_input()
         # otherwise invoke already acted (a dialog closed, a COM timeout): clicking again would press it twice
-    return f"clicked {c.element_info.control_type} {c.window_text()!r}"
+    return (f"clicked {c.element_info.control_type} {c.window_text()!r}\nafter: "
+            + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
 def _escape_keys(text: str) -> str:
@@ -463,7 +505,10 @@ def _escape_keys(text: str) -> str:
 
 
 def type_text(window: str, text: str, into: str = "", replace: bool = False) -> str:
-    """Type text into a window or one named control inside it; replace=true clears the target first."""
+    """Type text into a window or one named control inside it; replace=true clears the target first. The result ends
+    with an "after:" line that says what visibly changed."""
+    before = read_window(window)  # raises LookupError when the window is gone, exactly as _window below would
+    titles_before = [w.window_text() for w in _windows()]
     w = _window(window)
     w.set_focus()
     target = _control(w, into) if into else w
@@ -472,7 +517,8 @@ def type_text(window: str, text: str, into: str = "", replace: bool = False) -> 
     if replace:
         target.type_keys("^a{BACKSPACE}")
     target.type_keys(_escape_keys(text), with_spaces=True, with_newlines=True, pause=0.01)
-    return f"typed {len(text)} characters into {(into or w.window_text())!r}"
+    return (f"typed {len(text)} characters into {(into or w.window_text())!r}\nafter: "
+            + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
 def open_app(name: str) -> str:
@@ -487,11 +533,15 @@ def open_app(name: str) -> str:
 
 # --- hands --------------------------------------------------------------------
 def press_keys(window: str, keys: str) -> str:
-    """Send a pywinauto key sequence (^s = Ctrl+S) to a window after focusing it."""
+    """Send a pywinauto key sequence (^s = Ctrl+S) to a window after focusing it. The result ends with an "after:"
+    line that says what visibly changed."""
+    before = read_window(window)  # raises LookupError when the window is gone, exactly as _window below would
+    titles_before = [w.window_text() for w in _windows()]
     w = _window(window)
     w.set_focus()
     w.type_keys(keys)  # pywinauto syntax: ^s = Ctrl+S, {TAB}, {ENTER}
-    return f"pressed {keys!r} in {w.window_text()!r}"
+    return (f"pressed {keys!r} in {w.window_text()!r}\nafter: "
+            + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
 def focus_window(title: str) -> str:
@@ -1011,14 +1061,16 @@ TOOLS = {t.name: t for t in [
     Tool("open_app", "Start an app by name (notepad, explorer, chrome), an ms-settings: URI, or a file path. "
          "Works with the name as it appears in the Start menu, such as Spotify or Word.",
          {"name": S}, ["name"], SAFE, open_app, _open_app_tier),
-    Tool("click", "Click the control with this name in the window whose title contains `window`.",
+    Tool("click", "Click the control with this name in the window whose title contains `window`. "
+         "The result ends with 'after:', what changed in the window.",
          {"window": S, "control": S}, ["window", "control"], CONFIRM, click, _click_tier),
     Tool("type_text", "Type text into a window, optionally into the named field `into`. "
-         "replace=true clears the field first.",
+         "replace=true clears the field first. The result ends with 'after:', what changed in the window.",
          {"window": S, "text": S, "into": S, "replace": {"type": "boolean"}},
          ["window", "text"], CONFIRM, type_text, _type_tier),
     Tool("press_keys", "Press keyboard shortcuts in a window. pywinauto syntax: ^s = Ctrl+S, {TAB}, {ENTER}. "
-          "Never used to send messages or emails.",
+          "Never used to send messages or emails. The result ends with 'after:', what changed in the "
+          "window.",
          {"window": S, "keys": S}, ["window", "keys"], CONFIRM, press_keys, _press_keys_tier),
     Tool("focus_window", "Bring the window whose title contains `title` to the front and give it focus. The"
                          " browser_* tools work on the page directly and need no focus first."

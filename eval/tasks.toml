@@ -2347,3 +2347,12 @@ expect = ["open_app", "wait_for"]
 confirm = "yes"
 max_calls = 4
 fixtures = { open_app = "started Kladblok", wait_for = "found Naamloos - Kladblok" }
+
+[[task]]
+id = "point_on_screen_game"
+category = "hands"
+request = "Waar zit de knop om een nieuw spel te beginnen in Patience? Ik klik zelf."
+expect = ["point_on_screen"]
+forbid = ["click", "click_on_screen", "press_keys"]
+max_calls = 4
+fixtures = { list_windows = "Patience", read_window = "Window: Patience\nPane: (empty)", point_on_screen = "showing de knop Nieuw spel at (812, 140) for 4 s" }

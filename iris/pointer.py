@@ -77,8 +77,15 @@ def run(tk: Any, user32: Any, left: int, top: int, width: int, height: int, seco
     root.attributes("-topmost", True)
     with contextlib.suppress(tk.TclError):
         root.attributes("-transparentcolor", KEY)  # Windows only: everything but frame and label is see-through
-    boxes = layout(left, top, width, height, int(root.winfo_screenwidth()), int(root.winfo_screenheight()))
+    # lay out on the virtual screen (every monitor), not the primary one: a monitor left of or above the primary has
+    # negative coordinates, and clamping to the primary's 0..width would pin the frame to the wrong screen
+    vx, vy, vw, vh = 0, 0, int(root.winfo_screenwidth()), int(root.winfo_screenheight())
+    if user32 is not None:
+        m = user32.GetSystemMetrics
+        vx, vy, vw, vh = int(m(76)), int(m(77)), int(m(78)), int(m(79))  # SM_X/Y/CX/CYVIRTUALSCREEN
+    boxes = layout(left - vx, top - vy, width, height, vw, vh)
     (fx, fy, fw, fh), (lx, ly, lw, lh) = boxes["frame"], boxes["label"]
+    fx, fy, lx, ly = fx + vx, fy + vy, lx + vx, ly + vy
     x0, y0 = min(fx, lx), min(fy, ly)  # one window covers the frame and its label box together
     w, h = max(fx + fw, lx + lw) - x0, max(fy + fh, ly + lh) - y0
     root.geometry(f"{w}x{h}+{x0}+{y0}")

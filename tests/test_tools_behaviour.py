@@ -354,6 +354,96 @@ def test_type_text_without_into_types_into_the_window(monkeypatch):
     assert win.keys == [("plain", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
 
 
+# --- replace=true sets the text through the UIA Value pattern when it can ------
+class FakeValueEdit(FakeControl):
+    """An Edit whose iface_value models a real UIA Value pattern: SetValue replaces CurrentValue at once and is
+    recorded; a read-only field makes SetValue raise like COM does."""
+
+    def __init__(self, text="", value=None, read_only=False, set_raises=False, no_pattern=False):
+        super().__init__(text=text, kind="Edit", value=value)
+        self.read_only = read_only
+        self.set_raises = set_raises
+        self.no_pattern = no_pattern
+        self.set_values: list[str] = []
+
+    @property
+    def iface_value(self):
+        if self.no_pattern:  # a control without the pattern raises on the attribute itself, like pywinauto does
+            raise RuntimeError("no Value pattern")
+        edit = self
+
+        class _Value:
+            CurrentIsReadOnly = edit.read_only
+
+            @property
+            def CurrentValue(self):
+                return edit._value
+
+            def SetValue(self, text):  # COM names the method this way; we mirror it exactly
+                if edit.set_raises:
+                    raise RuntimeError("SetValue refused")
+                edit.set_values.append(text)
+                edit._value = text  # a real pattern changes the value at once
+
+        return _Value()
+
+
+def test_replace_uses_set_value_once_and_never_types_keys(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old")
+    win = FakeWindow("Notepad", [field])
+    _install_desktop(monkeypatch, FakeDesktop([win]))
+
+    out = tools.type_text("notepad", "new text", into="name", replace=True)
+
+    assert field.set_values == ["new text"]  # one SetValue with the whole text...
+    assert field.keys == []  # ...and not a single key pressed
+    assert tools._value(field) == "new text"  # the pattern shows the new value to read_window right away
+    assert out == ("typed 8 characters into 'name'\n"
+                   "after: + Edit: Name = 'new text'\n- Edit: Name = 'old'")
+
+
+def test_replace_falls_back_to_keys_on_a_read_only_field(monkeypatch):
+    field = FakeValueEdit(text="Name", value="locked", read_only=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    out = tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []  # SetValue was never attempted: CurrentIsReadOnly said no first
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+    assert out == "typed 3 characters into 'name'\nafter: no visible change"
+
+
+def test_replace_falls_back_to_keys_without_a_value_pattern(monkeypatch):
+    field = FakeValueEdit(text="Name", value=None, no_pattern=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+def test_replace_false_never_uses_set_value(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old")
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "more", into="name")  # replace defaults to False: the text is appended by typing
+
+    assert field.set_values == []
+    assert field.keys == [("more", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+def test_replace_falls_back_to_keys_when_set_value_raises(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old", set_raises=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []  # nothing landed through the pattern...
+    assert tools._value(field) == "old"
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
 # --- _settled / _changes (actions report what changed) --------------------------
 def test_settled_stops_when_two_reads_match():
     answers = ["a", "b", "b"]

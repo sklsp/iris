@@ -504,6 +504,20 @@ def _escape_keys(text: str) -> str:
     return re.sub(r"([{}+^%~()])", r"{\1}", text)
 
 
+def _replace_via_value(target: Any, text: str) -> bool:
+    """Set a control's whole content with one UIA SetValue call when it has the Value pattern and is writable; this
+    is exact where "^a{BACKSPACE}" plus keys can drop or mangle characters. False for anything else (no Value
+    pattern, read-only, an exception from SetValue), so type_text keeps its today's path of typing key by key."""
+    try:
+        iface = target.iface_value  # raises on a control without the Value pattern
+        if iface.CurrentIsReadOnly:
+            return False
+        iface.SetValue(text)
+        return True
+    except Exception:  # read-only fields and controls that refuse SetValue still work with keys
+        return False
+
+
 def type_text(window: str, text: str, into: str = "", replace: bool = False) -> str:
     """Type text into a window or one named control inside it; replace=true clears the target first. The result ends
     with an "after:" line that says what visibly changed."""
@@ -514,9 +528,13 @@ def type_text(window: str, text: str, into: str = "", replace: bool = False) -> 
     target = _control(w, into) if into else w
     if into:
         _named_in_full(into, target)
+    via_value = False  # True when the Value pattern set the whole text; then no keys are pressed at all
     if replace:
-        target.type_keys("^a{BACKSPACE}")
-    target.type_keys(_escape_keys(text), with_spaces=True, with_newlines=True, pause=0.01)
+        via_value = _replace_via_value(target, text)
+        if not via_value:
+            target.type_keys("^a{BACKSPACE}")  # no usable SetValue: clear the old content with keys, as before
+    if not via_value:
+        target.type_keys(_escape_keys(text), with_spaces=True, with_newlines=True, pause=0.01)
     return (f"typed {len(text)} characters into {(into or w.window_text())!r}\nafter: "
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 

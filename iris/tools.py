@@ -509,8 +509,7 @@ def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> 
     """Show a click-through marker around a control so the user can see where to click. It never clicks, types or moves
     the mouse.
 
-    The marker is its own process (iris.pointer), started with Popen and never waited on, so this returns at once. Like
-    wait_for, the operator registers the tool by hand: it stays out of TOOLS."""
+    The marker is its own process (iris.pointer), started with Popen and never waited on, so this returns at once."""
     w = _window(window)
     c = _control(w, control)
     _named_in_full(control, c)
@@ -613,8 +612,7 @@ def _wait_hit(window: str, text: str) -> tuple[str, str] | None:
 def wait_for(window: str, text: str = "", seconds: float = 10, *, sleep: Callable[[float], object] = time.sleep,
              clock: Callable[[], float] = time.monotonic) -> str:
     """Poll every 0.25 s until a window whose title contains `window` exists and, when text is given, its read_window
-    holds that text (case-insensitive). seconds is clamped to 0.5..30 so one wait can never stall an answer for long.
-    The operator registers this tool by hand; it stays out of TOOLS."""
+    holds that text (case-insensitive). seconds is clamped to 0.5..30 so one wait can never stall an answer for long."""
     seconds = max(0.5, min(30.0, seconds))
     start = clock()
     while True:

@@ -45,7 +45,7 @@ class Control:
 
 class Window:
     def __init__(self, title: str, controls: list[Control]) -> None:
-        self.title, self.controls = title, controls
+        self.title, self.controls, self.handle = title, controls, id(self)
 
     def window_text(self) -> str:
         return self.title
@@ -80,6 +80,7 @@ def desk(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return m
 
     monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(tools, "cancelled", lambda: False)  # an earlier test's agent may have left its flag here
     return state
 
 
@@ -153,3 +154,54 @@ def test_a_control_whose_full_name_hides_a_never_word_is_never_marked(desk):
     out = run(desk, "Mail", [{"control": "now"}])
     assert out == "step 1: 'now' matches the control 'Send now'; use its full name"
     assert desk["markers"] == []  # the tier would have judged "now", so nothing is shown for "Send now"
+
+
+def test_what_is_not_the_users_step_does_not_count_as_one(desk):
+    word, other = Window("Word", [Control("Bold")]), Window("Song A", [])
+    desk["windows"] = [word, other]
+
+    def hover() -> None:
+        word.controls.append(Control("Bold (Ctrl+B)", "ToolTip"))
+
+    def next_song() -> None:
+        other.title = "Song B"
+
+    desk["user"] = [(0.5, desk["windows"].reverse), (1.0, next_song), (1.5, hover)]
+    assert run(desk, "Word", [{"control": "Bold"}], seconds=5) == "step 1 'Bold': not done within 5 s; stopped"
+    assert desk["user"] == []  # all three happened, and none was taken for the click
+
+
+def test_the_cancel_button_ends_the_wait_and_the_marker(desk, monkeypatch):
+    desk["windows"] = [Window("Word", [Control("Bold"), Control("Italic")])]
+    monkeypatch.setattr(tools, "cancelled", lambda: desk["t"] >= 1)
+    out = run(desk, "Word", [{"control": "Bold"}, {"control": "Italic"}], seconds=120)
+    assert out == "step 1 'Bold': cancelled by the user"
+    assert desk["t"] == 1 and [m.ended for m in desk["markers"]] == [True]
+
+
+def test_a_window_gone_before_the_next_step_keeps_the_progress(desk):
+    dialog = Window("Afdrukken", [Control("OK")])
+    desk["windows"] = [dialog]
+    desk["user"] = [(0.25, lambda: desk["windows"].remove(dialog))]
+    out = run(desk, "Afdrukken", [{"control": "OK"}, {"control": "Sluiten"}])
+    assert out.startswith("step 1 'OK': done\nstep 2: no window whose title contains 'Afdrukken'")
+
+
+def test_a_read_that_fails_while_the_screen_changes_is_asked_again(desk):
+    menu = Window("Word", [Control("Bold")])
+    desk["windows"] = [menu]
+    real = menu.descendants
+
+    def broken() -> list[Control]:
+        raise OSError("an event was unable to invoke any of the subscribers")  # a UIA call on a closing menu
+
+    def closing() -> None:
+        menu.descendants = broken  # type: ignore[method-assign]
+
+    def settled() -> None:
+        menu.descendants = real  # type: ignore[method-assign]
+        menu.controls.append(Control("Italic"))
+
+    desk["user"] = [(0.25, closing), (1.0, settled)]
+    assert run(desk, "Word", [{"control": "Bold"}]) == "step 1 'Bold': done"
+    assert desk["t"] == 1.0

@@ -66,6 +66,8 @@ Tests with fakes passed for all of these; running the code on a real PC did not:
   window used gets a UI Automation wrapper.
 - **A guide that finished on its own.** The pointer is a window too; once window lookups were fast, `guide` saw its own
   marker appear and took it for the user's click. The marker has its own title now, and Iris's window list skips it.
+  A review then found the same mistake in three more places: a tooltip, an Alt-Tab and another app's changing title
+  each looked like the click. Windows are now compared by handle, and tooltips are left out.
 - **Prompt rules the eval disagreed with.** Saying "click always ends with after:" made the model double-check in the
   eval, whose dry tools never return that line; describing `wait_for` as "use it after starting an app" made the model
   start apps nobody asked for. Each was caught by comparing the shared tasks with the main branch, and rewritten.

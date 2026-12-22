@@ -371,8 +371,17 @@ def _title(hwnd: int, user32: Any) -> str:
     return buf.value
 
 
+def _is_tooltip(hwnd: int, user32: Any) -> bool:
+    """A tooltip is a visible top-level window whose title is its hint; hovering a button must not list a window."""
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32)
+    user32.GetClassNameW(hwnd, buf, 32)
+    return buf.value == "tooltips_class32"
+
+
 def _top_level(user32: Any = None, dwmapi: Any = None) -> list[int]:
-    """Every visible top-level window that is not cloaked (a suspended Store app keeps a visible but cloaked window),
+    """Every visible top-level window that is no tooltip and not cloaked (as a suspended Store app's window is),
     in z-order, through EnumWindows. Listing them through UI Automation asked every window for its properties: 1.3 s
     on a PC with one slow app (a game window), for every click or read; this takes about a millisecond."""
     import ctypes
@@ -383,7 +392,7 @@ def _top_level(user32: Any = None, dwmapi: Any = None) -> list[int]:
     found: list[int] = []
 
     def visit(hwnd: int, _: int) -> bool:
-        if user32.IsWindowVisible(hwnd):
+        if user32.IsWindowVisible(hwnd) and not _is_tooltip(hwnd, user32):
             cloaked = ctypes.c_int(0)  # stays 0 (shown) when DWMWA_CLOAKED can not be read, as without DWM
             dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
             if not cloaked.value:
@@ -600,13 +609,28 @@ def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> 
             f"for {seconds:g} s")
 
 
-def _screen_state(window: str) -> tuple[str, list[str]]:
-    """What guide watches for a step being done: the window's read ("" once it is gone) and every window title."""
+cancelled: Callable[[], bool] = bool  # bool() is False; the agent sets its cancel flag here, for tools that wait long
+
+
+def _screen_state(window: str) -> tuple[list[str], frozenset[int]]:
+    """What guide watches for a step being done: the window's read (empty once it is gone) and which windows are open.
+    Windows count by handle, not by title or order: another app's changing title or an Alt-Tab is not the step, and
+    neither is the tooltip that shows when the user hovers over the marked control.
+    ponytail: any other change in the window counts, a ticking status bar too; match on the control if that misfires."""
     try:
-        read = read_window(window)
+        read = read_window(window).splitlines()
     except LookupError:
-        read = ""
-    return read, [w.window_text() for w in _windows()]
+        read = []
+    return ([line for line in read if not line.startswith("ToolTip:")],
+            frozenset(w.handle for w in _windows() if w.window_text().strip()))
+
+
+def _moved_on(window: str, before: tuple[list[str], frozenset[int]]) -> bool:
+    """Whether the screen differs from before; a read that fails while a menu or dialog closes is asked again."""
+    try:
+        return _screen_state(window) != before
+    except Exception:
+        return False
 
 
 def guide(window: str, steps: list[Any], seconds: float = 30, *, sleep: Callable[[float], object] = time.sleep,
@@ -623,23 +647,25 @@ def guide(window: str, steps: list[Any], seconds: float = 30, *, sleep: Callable
     seconds = max(5.0, min(120.0, seconds))
     done: list[str] = []
     for n, step in enumerate(steps, 1):
-        w = _window(window)
         try:
-            c = _control(w, step["control"])
+            c = _control(_window(window), step["control"])
             _named_in_full(step["control"], c)
-        except LookupError as exc:  # the next control is not there (yet): say how far the guide got
+        except LookupError as exc:  # the window or the next control is not there (yet): say how far the guide got
             return "\n".join([*done, f"step {n}: {exc}"])
+        name = c.window_text()  # now: the control may be gone once the step is done
         before = _screen_state(window)
         marker = _marker(c, seconds, str(step.get("label") or f"{n}/{len(steps)}"))
         start = clock()
         try:
-            while _screen_state(window) == before:
+            while not _moved_on(window, before):
+                if cancelled():
+                    return "\n".join([*done, f"step {n} '{name}': cancelled by the user"])
                 if clock() - start >= seconds:
-                    return "\n".join([*done, f"step {n} '{c.window_text()}': not done within {seconds:g} s; stopped"])
+                    return "\n".join([*done, f"step {n} '{name}': not done within {seconds:g} s; stopped"])
                 sleep(0.25)
         finally:
             marker.terminate()  # this step's own marker, by its own handle: the next one replaces it
-        done.append(f"step {n} '{c.window_text()}': done")
+        done.append(f"step {n} '{name}': done")
     return "\n".join(done)
 
 

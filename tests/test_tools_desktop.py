@@ -20,6 +20,12 @@ class User32:
                 break
         return 1
 
+    tooltips: frozenset[int] = frozenset()
+
+    def GetClassNameW(self, hwnd: int, buf: Any, size: int) -> int:
+        buf.value = "tooltips_class32" if hwnd in self.tooltips else "Notepad"
+        return len(buf.value)
+
     def IsWindowVisible(self, hwnd: int) -> int:
         return int(next(v for h, _, v in self.windows if h == hwnd))
 
@@ -95,3 +101,9 @@ def test_the_uia_wrapper_is_pywinautos_generic_one(monkeypatch):
     monkeypatch.setattr(info, "UIAElementInfo", lambda hwnd: ("info", hwnd))
     monkeypatch.setattr(uiawrapper, "UIAWrapper", lambda element: ("wrapper", element))
     assert tools._uia_wrapper(42) == ("wrapper", ("info", 42))
+
+
+def test_a_tooltip_is_no_window():
+    user32 = User32([(1, "Save (Ctrl+S)", True), (2, "Notepad", True)])
+    user32.tooltips = frozenset({1})
+    assert tools._top_level(user32, Dwm(cloaked=set())) == [2]

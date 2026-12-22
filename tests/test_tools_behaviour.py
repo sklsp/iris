@@ -554,6 +554,26 @@ def test_wait_for_reads_each_matching_window_itself(monkeypatch):
     assert out == "found *Notepad\nWindow: *Notepad\nText: Saved"
 
 
+def test_wait_for_skips_other_windows_and_one_that_vanishes_mid_read(monkeypatch):
+    # an unrelated window is passed over; the first match is gone when it is read, so the second match answers
+    clock = _WaitClock()
+    gone = FakeWindow("Notepad (closing)")
+    other = FakeWindow("Chrome")
+    alive = FakeWindow("Notepad", [FakeControl(text="Saved", kind="Text")])
+    real_read = tools._read
+
+    def read(w):
+        if w is gone:
+            raise RuntimeError("window closed")
+        return real_read(w)
+
+    monkeypatch.setattr(tools, "_read", read)
+    monkeypatch.setattr(tools, "_windows", lambda: [other, gone, alive])
+
+    assert tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now) == (
+        "found Notepad\nWindow: Notepad\nText: Saved")
+
+
 def test_wait_for_caps_the_read_at_1500_characters(monkeypatch):
     clock = _WaitClock()
     monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Big")])

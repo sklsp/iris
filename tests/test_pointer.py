@@ -125,3 +125,18 @@ def test_layout_keeps_a_label_below_when_it_fits_to_the_last_pixel():
     # frame 92..158, label 164..190: a 190 px tall screen holds it exactly, so it stays below the frame
     assert pointer.layout(100, 100, 200, 50, 1920, 190)["label"] == (92, 164, 216, 26)
     assert pointer.layout(100, 100, 200, 50, 1920, 189)["label"] == (92, 60, 216, 26)  # one pixel less: above
+
+
+def test_running_the_module_with_bad_numbers_exits_2_without_a_window(monkeypatch):
+    # the `python -m iris.pointer` entry: bad arguments stop before any Tk window is made
+    import runpy
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["iris.pointer", "a", "b", "c", "d", "e", "label"])
+    monkeypatch.delitem(sys.modules, "iris.pointer", raising=False)  # run_module warns when it is already imported
+    try:
+        runpy.run_module("iris.pointer", run_name="__main__")
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("the module did not exit")

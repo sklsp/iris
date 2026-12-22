@@ -489,16 +489,16 @@ def test_wait_for_text_found_only_after_the_read_changes(monkeypatch):
     reads = ["Loading...", "Document saved"]
     asked: list[str] = []
 
-    def fake_read(title):
-        asked.append(title)
+    def fake_read(w):
+        asked.append(w.window_text())
         return reads[min(len(asked), len(reads)) - 1]
 
-    monkeypatch.setattr(tools, "read_window", fake_read)
+    monkeypatch.setattr(tools, "_read", fake_read)
     _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad")]))
 
     out = tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now)
 
-    assert asked == ["notepad", "notepad"]  # the first read had no text; the second one did
+    assert asked == ["Notepad", "Notepad"]  # the first read had no text; the second one did
     assert out == "found Notepad\nDocument saved"
 
 
@@ -542,10 +542,22 @@ def test_wait_for_matches_window_and_text_case_insensitively(monkeypatch):
                    "Edit: Status = 'Ready'")
 
 
+def test_wait_for_reads_each_matching_window_itself(monkeypatch):
+    # two windows match "notepad"; only the second shows the text, so its own title and read come back
+    clock = _WaitClock()
+    first = FakeWindow("Notepad", [FakeControl(text="Loading", kind="Text")])
+    second = FakeWindow("*Notepad", [FakeControl(text="Saved", kind="Text")])
+    _install_desktop(monkeypatch, FakeDesktop([first, second]))
+
+    out = tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found *Notepad\nWindow: *Notepad\nText: Saved"
+
+
 def test_wait_for_caps_the_read_at_1500_characters(monkeypatch):
     clock = _WaitClock()
     monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Big")])
-    monkeypatch.setattr(tools, "read_window", lambda title: "x" * 2000)
+    monkeypatch.setattr(tools, "_read", lambda w: "x" * 2000)
 
     out = tools.wait_for("big", "x", sleep=clock.nap, clock=clock.now)
 

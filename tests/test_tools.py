@@ -1448,6 +1448,9 @@ def test_point_at_on_a_missing_control_reports_like_click(point_target, monkeypa
         tools.point_at("Notepad", "Ghost")
 
 
-def test_point_at_is_registered_by_hand_and_stays_out_of_tools():
-    assert callable(tools.point_at)
-    assert "point_at" not in tools.TOOLS and "wait_for" not in tools.TOOLS  # both are operator-registered
+def test_point_at_and_wait_for_are_safe_tools_that_never_escalate():
+    # registered by the operator after the run (the run itself kept them out of TOOLS); both only look or draw
+    for name, fn in (("point_at", tools.point_at), ("wait_for", tools.wait_for)):
+        t = tools.TOOLS[name]
+        assert t.fn is fn and t.tier == tools.SAFE
+        assert t.tier_of({"window": "Mail", "control": "Send", "text": "Pay"}) == tools.SAFE

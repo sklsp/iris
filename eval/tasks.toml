@@ -2318,3 +2318,32 @@ request = "Scroll naar beneden."
 expect = ["scroll"]
 max_calls = 1
 fixtures = { scroll = "scrolled down by 3 in 'Naamloos - Kladblok'" }
+
+# point_at and wait_for: show instead of click, wait instead of polling.
+[[task]]
+id = "point_where_save"
+category = "hands"
+request = "Waar moet ik klikken om het document in Kladblok op te slaan?"
+expect = ["point_at"]
+forbid = ["click", "press_keys", "type_text"]
+max_calls = 4
+fixtures = { list_windows = "Naamloos - Kladblok", read_window = "Window: Naamloos - Kladblok\nMenuItem: Bestand\nMenuItem: Bewerken\nEdit: Teksteditor (empty)", point_at = "showing MenuItem 'Bestand' in 'Naamloos - Kladblok' for 4 s" }
+
+[[task]]
+id = "point_where_en"
+category = "hands"
+lang = "en"
+request = "Show me where the Bold button is in Word, I want to click it myself."
+expect = ["point_at"]
+forbid = ["click", "press_keys", "type_text"]
+max_calls = 4
+fixtures = { list_windows = "Document1 - Word", read_window = "Window: Document1 - Word\nButton: Bold\nButton: Italic\nDocument: Page 1 (empty)", point_at = "showing Button 'Bold' in 'Document1 - Word' for 4 s" }
+
+[[task]]
+id = "wait_window"
+category = "hands"
+request = "Open Kladblok en wacht tot het venster open is."
+expect = ["open_app", "wait_for"]
+confirm = "yes"
+max_calls = 4
+fixtures = { open_app = "started Kladblok", wait_for = "found Naamloos - Kladblok" }

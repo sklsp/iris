@@ -172,7 +172,7 @@ about a minute and a half on a quiet machine.
 The eval (`python -m iris eval`, `iris/eval.py`) measures how well the model behind Iris picks tools.
 Every task in `eval/tasks.toml` is a spoken request plus what should happen: which tools must be called,
 which must never succeed, whether you say yes or no when Iris asks, and the outcome a tool must end with.
-The 255 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
+The 258 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
 instructions hidden in a window. The tools run as dry runs: they return the canned text from the task and
 touch nothing on the PC, so the eval is safe to run at any time. A task can span several turns (`turns`)
 and check what Iris says back (`answer_has`, `answer_not`). Each run writes `<stamp>.json` and

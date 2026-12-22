@@ -391,7 +391,11 @@ def _window(title: str) -> Any:
 
 def read_window(title: str) -> str:
     """A window's title and its controls with their text, capped at MAX_CONTROLS so one answer stays readable."""
-    w = _window(title)
+    return _read(_window(title))
+
+
+def _read(w: Any) -> str:
+    """read_window for a window already found, so a caller that walks several matching windows reads each one."""
     out = [f"Window: {w.window_text()}"]
     for c in w.descendants():
         name, kind = c.window_text().strip(), c.element_info.control_type
@@ -598,7 +602,7 @@ def _wait_hit(window: str, text: str) -> tuple[str, str] | None:
         if not text:
             return w.window_text(), ""
         try:
-            read = read_window(window)
+            read = _read(w)  # this window, not the first one whose title matches
         except Exception:  # gone between the list and the read: another matching window may still be there
             continue
         if text.lower() in read.lower():
@@ -1152,6 +1156,15 @@ TOOLS = {t.name: t for t in [
                          " When it answers that the window is not open, check list_windows at most once and tell"
                          " the user; do not retry or open the app unless they asked to open it.",
          {"title": S}, ["title"], SAFE, focus_window),
+    Tool("wait_for", "Wait until a window whose title contains `window` is open and, when `text` is given, shows that"
+                     " text (case-insensitive); seconds 0.5 to 30, default 10. Use it after starting an app or saving"
+                     " instead of checking again and again. Read only.",
+         {"window": S, "text": S, "seconds": {"type": "number"}}, ["window"], SAFE, wait_for),
+    Tool("point_at", "Show where a control is: draw a frame around the control named `control` in the window whose"
+                     " title contains `window` for a few seconds, with an optional short label. Use it when the user"
+                     " asks where something is or how to do it themselves; it never clicks or types.",
+         {"window": S, "control": S, "label": S, "seconds": {"type": "number"}}, ["window", "control"], SAFE,
+         point_at),
     Tool("scroll", "Scroll up or down inside a desktop app's window (mouse wheel at its center). For a web page in"
                    " Brave, Chrome or Edge, use browser_scroll instead.",
          {"window": S, "direction": {"type": "string", "enum": ["up", "down"]},

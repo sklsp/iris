@@ -144,13 +144,17 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is five small paths, all covered by tests:
+The speed work is seven small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
 - Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
 - A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).
 - Take-over detection ends a request when you grab the mouse or keyboard back mid-run (`iris/takeover.py`).
+- Voice recording ends early on a reflex match: once speech has been heard, a 0.5 s pause is transcribed once and, if it names an exact phrase, the turn starts at that point instead of waiting for longer silence (`iris/voice.py`).
+- `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
+
+Two more functions exist that the operator registers as tools by hand instead of the model calling them on its own: `wait_for` waits until a window or some text is there, and `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on).
 
 Two benchmarks measure it. `tools/bench.py` runs the loop against a fake model (CI runs it; the numbers go in the log, never a gate). `python tools/livebench.py [--repeat 3] [--json]` measures the real model on real windows: per task it starts its own notepad.exe with subprocess.Popen, waits for that pid's window, drives and reads it through pywinauto, confirms only questions naming that Notepad, ends each Notepad by its own Popen handle (never by name), and prints median seconds and median model calls per task plus passes out of N. Run it yourself; nothing in CI or the tests starts a process or a model from it.
 

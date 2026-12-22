@@ -33,6 +33,10 @@
 - Skydive: a batch of tool calls stops at its first failed step; later steps never run on a stale state.
 - Skydive: take-over detection (`iris/takeover.py`) ends a request when you grab the mouse or keyboard back while Iris drives the screen.
 - Skydive: `python tools/livebench.py [--repeat 3] [--json]` measures Iris on the real model against Notepad windows it starts and kills itself; docs/ARCHITECTURE.md gains a "Skydive mode" section next to where the time goes.
+- Skydive: voice recording ends early on a reflex match; once speech has been heard, a 0.5 s pause is transcribed and an exact phrase starts the turn at once instead of waiting for longer silence (`SilenceDetector.silent_seconds` in `iris/voice.py`).
+- Skydive: `type_text` with replace sets the text through UIA's Value pattern when the field allows it, so filling a field takes one call instead of select-all plus typing key by key.
+- Skydive: `wait_for` waits until a window or some text is there; like the next entry it is a function in `iris/tools.py` that the operator registers as a tool by hand.
+- Skydive: `point_at` draws a click-through marker around one control so you can see where to click; it never clicks, types or moves the mouse and runs as its own process (`iris/pointer.py`).
 
 ## 1.0.0 (release date): steady, safer and measured
 

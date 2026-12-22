@@ -2,4 +2,4 @@
 - [x] L2. L2 replace a field's text at once (2640 passed in 108.87s)
 - [x] L3. L3 wait_for: wait until a window or text is there (2648 passed in 108.36s)
 - [x] L4. L4 point_at: show where to click (2664 passed in 110.02s)
-- [ ] L5. L5 docs and changelog
+- [x] L5. L5 docs and changelog (2664 passed in 109.17s)

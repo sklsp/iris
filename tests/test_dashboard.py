@@ -346,6 +346,20 @@ def test_timings_payload_reads_tts_entries_from_the_journal(tmp_path, monkeypatc
     assert "speech output: first sound median 0.4 s, p90 0.5 s" in data["lines"]
 
 
+def test_timings_payload_shows_reflexes_and_reused_early_answers(tmp_path, monkeypatch):
+    jp = tmp_path / "journal.jsonl"
+    monkeypatch.setenv("IRIS_JOURNAL", str(jp))
+    reflex = {"event": "timing", "ms": 3, "llm_ms": 0, "tools_ms": 2, "llm_calls": 0, "tool_calls": 1,
+              "slowest_tool": "media_key", "slowest_tool_ms": 2}
+    reused = {"event": "timing", "ms": 400, "llm_ms": 380, "tools_ms": 0, "llm_calls": 1, "tool_calls": 0,
+              "slowest_tool": None, "slowest_tool_ms": 0, "prefetched": True}
+    lines = [reflex, reused, {"event": "prefetch", "hit": True}, {"event": "prefetch", "hit": False}]
+    jp.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    shown = timings_payload()["lines"]
+    assert "fixed commands: 1 without the model, median 0.0 s" in shown
+    assert "early answers: 1 of 2 reused, median 0.4 s" in shown  # the panel prints these lines as they are
+
+
 def test_timings_payload_includes_the_per_tool_stats(tmp_path, monkeypatch):
     journal = tmp_path / "journal.jsonl"
     lines = [json.dumps({"event": "timing", "ms": 1200, "llm_ms": 800, "tools_ms": 400}),

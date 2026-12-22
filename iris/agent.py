@@ -294,6 +294,9 @@ class Agent:
             except Exception as exc:  # stored and re-raised where a chat call would raise it; never lost in the thread
                 holder["exc"] = exc
 
+        # ponytail: a miss leaves this call running on the server; on a model loaded with one parallel slot the real
+        # call waits behind it. LM Studio loads qwen3.8-27b with 4 slots, so it costs GPU time, not latency. If misses
+        # turn out common in `iris timings`, close the stale request when _handle drops it.
         thread = threading.Thread(target=run, daemon=True)
         # a second prefetch replaces the first: its result is simply never used again
         # the window in front is part of the key: a switch between the pause and the end of speech is a miss

@@ -429,9 +429,10 @@ def timings_payload() -> dict[str, Any]:
         stt = timings.read_timings(journal_path(), event="stt")
         tts = timings.read_timings(journal_path(), event="tts")
         tools = timings.read_timings(journal_path(), event="tool_timing")  # the last 50 timed tool calls
+        prefetch = timings.read_timings(journal_path(), event="prefetch")  # early answers, reused or not
     except OSError as exc:
         return {"error": str(exc)}
-    summary = timings.summarize(entries, stt=stt, tts=tts)
+    summary = timings.summarize(entries, stt=stt, tts=tts, prefetch=prefetch)
     stats = timings.tool_stats(tools)
     models = timings.model_stats(entries)   # the same last 50 timing entries, grouped per model
     return {"summary": summary, "lines": timings.format_summary(summary),

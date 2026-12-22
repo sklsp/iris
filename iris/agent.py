@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from iris import config, reflex
-from iris.llm import LMStudio, ToolCall
+from iris.llm import LMStudio, Reply, ToolCall
 from iris.notes import find_notes
 from iris.registry import active_tools
 from iris.takeover import SCREEN_TOOLS, Watch
@@ -140,6 +140,26 @@ def _llm_error(exc: BaseException) -> str:
     return text[:500]
 
 
+def _prefetch_key(text: str) -> str:
+    """Two ways of saying the same request must match: case, spaces and . ! ? do not change what is asked."""
+    return re.sub(r"[\s.?!]", "", text.casefold())
+
+
+Prefetch = tuple[str, int, threading.Thread, dict[str, Any]]  # (key, history length, thread, result holder)
+
+
+def _await_prefetch(entry: Prefetch) -> Reply:
+    """The reply a prefetch thread already computed; its error is raised here where the chat call would have raised it.
+
+    The join ends like a normal model call because the prefetch used LM Studio's own timeout."""
+    _, _, thread, holder = entry
+    thread.join()  # counted as this step's model time by the caller's clock, so the timing line stays honest
+    if "exc" in holder:
+        raise holder["exc"]  # _handle's except treats it exactly like an error from self.llm.chat
+    reply: Reply = holder["reply"]
+    return reply
+
+
 # What Iris says when the model can not answer, per language: en, nl, de, fr, es.
 _SORRY = {
     "slow": ("That took me too long to think through. Try asking it in a shorter way.",
@@ -227,6 +247,32 @@ class Agent:
         self._tools_ms = 0.0
         self._slowest_tool: str | None = None
         self._slowest_tool_ms = 0.0
+        self._busy = False  # True while handle runs; a prefetch started then would answer an already-moving request
+        self._prefetch: Prefetch | None = None  # the model's first step Agent.prefetch started, if one is waiting
+        self._prefetched = False  # set when this request reuses it, so its timing entry can say "prefetched": true
+
+    def prefetch(self, text: str) -> None:
+        """Start the model's first step for text while the request is still forming, so handle can reuse the answer.
+
+        This changes no history and answers nothing yet; a later or different request simply drops the result."""
+        if not text.strip() or self._busy or reflex.match(text, self.foreground) is not None:
+            return  # empty, a request already runs, or a fixed phrase: there is no model question to ask here
+        tools = self._tools() if callable(self._tools) else self.tools  # refreshed like _handle refreshes them
+        schemas = [t.schema() for t in tools.values()]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)},
+                                          *self.messages[1:], {"role": "user", "content": text}]
+        holder: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                holder["reply"] = self.llm.chat(messages, schemas)
+            except Exception as exc:  # stored and re-raised where a chat call would raise it; never lost in the thread
+                holder["exc"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        # a second prefetch replaces the first: its result is simply never used again
+        self._prefetch = (_prefetch_key(text), len(self.messages), thread, holder)
+        thread.start()
 
     def handle(self, request: str) -> str:
         """Run a request through model and tools until it is answered, refused or cancelled; returns what Iris says."""
@@ -237,15 +283,18 @@ class Agent:
             model = self.llm._model() if hasattr(self.llm, "_model") else None
         except Exception:  # a broken _model must never break the request or its timing entry
             model = None
+        self._busy = True  # while a request runs no prefetch may start: its answer would be stale by design
         try:
             return self._handle(request)
         finally:
+            self._busy = False
             # one timing entry per request, even when the model errors or the user cancels: it shows where time went
             total_ms = round((self.clock() - start) * 1000)
+            # "prefetched" only on a hit: its very absence says this request paid for a full model call
             self.journal.log(event="timing", ms=total_ms, llm_ms=round(self._llm_ms * 1000), llm_calls=self._llm_calls,
                              tools_ms=round(self._tools_ms * 1000), tool_calls=self._tool_calls,
                              slowest_tool=self._slowest_tool, slowest_tool_ms=round(self._slowest_tool_ms * 1000),
-                             model=model)
+                             model=model, **({"prefetched": True} if self._prefetched else {}))
 
     def _handle(self, request: str) -> str:
         """The loop itself; handle wraps it with the per-request timing entry."""
@@ -255,6 +304,9 @@ class Agent:
         self._tools_ms = 0.0
         self._slowest_tool = None
         self._slowest_tool_ms = 0.0
+        self._prefetched = False  # set below when this request reuses a prefetched first step
+        pf = self._prefetch  # the model's first step for this request, started before it was final (Agent.prefetch)
+        self._prefetch = None  # every request clears it: the reply is used or dropped here, never kept on
         if callable(self._tools):
             self.tools = self._tools()
         self._sizes.pop(id(self.messages[0]), None)
@@ -296,6 +348,11 @@ class Agent:
                 return answer
             # the tool failed in its own words: fall through to the model loop so it can make sense of that
         schemas = [t.schema() for t in self.tools.values()]
+        use_pf = pf is not None and _prefetch_key(request) == pf[0] and len(self.messages) - 1 == pf[1]
+        if pf is not None:
+            # the history must be unchanged (plus this request's own user message), or the prefetched reply is stale;
+            # a miss logs it too, so the journal shows how often the guess was wrong rather than only when right
+            self.journal.log(event="prefetch", hit=use_pf)
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
         retried = False  # a refused request drops the older turns once and tries again before giving up
         for _ in range(MAX_STEPS):
@@ -303,8 +360,13 @@ class Agent:
                 return self._cancelled()
             t0 = self.clock()
             self._llm_calls += 1
+            first_step, use_pf = use_pf, False  # only the very first model call may reuse a prefetch; later ones pay
             try:
-                reply = self.llm.chat(self.messages, schemas)
+                if first_step and pf is not None:
+                    self._prefetched = True  # this request's answer was computed before the request became final
+                    reply = _await_prefetch(pf)  # waits like a chat call, and re-raises its error where chat would
+                else:
+                    reply = self.llm.chat(self.messages, schemas)
             except _llm_errors() as exc:
                 self._llm_ms += self.clock() - t0  # a failed call still cost model time
                 # LM Studio is down or full: end this turn only and keep the voice loop alive

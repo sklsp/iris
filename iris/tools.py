@@ -1155,8 +1155,8 @@ TOOLS = {t.name: t for t in [
                          " the user; do not retry or open the app unless they asked to open it.",
          {"title": S}, ["title"], SAFE, focus_window),
     Tool("wait_for", "Wait until a window whose title contains `window` is open and, when `text` is given, shows that"
-                     " text (case-insensitive); seconds 0.5 to 30, default 10. Use it after starting an app or saving"
-                     " instead of checking again and again. Read only.",
+                     " text (case-insensitive); seconds 0.5 to 30, default 10. Use it when the user asks you to wait"
+                     " until something is there, instead of checking again and again. Read only.",
          {"window": S, "text": S, "seconds": {"type": "number"}}, ["window"], SAFE, wait_for),
     Tool("point_at", "Show where a control is: draw a frame around the control named `control` in the window whose"
                      " title contains `window` for a few seconds, with an optional short label. Use it when the user"

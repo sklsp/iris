@@ -158,6 +158,7 @@ def test_eval_compare_reads_two_reports_and_prints_the_diff(tmp_path, monkeypatc
     out = capsys.readouterr().out.splitlines()
     assert out == [
         "1/2 -> 1/2 tasks passed",
+        "shared tasks, every run: 1/1 -> 0/1 passed, 0.00 -> 0.00 calls",
         "broke: t1",
         "new: t3",
         "gone: t2",

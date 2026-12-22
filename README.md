@@ -37,8 +37,9 @@ Iris: Sending messages is something I never do myself. I can open a draft; you p
   web pages in your own Brave, Chrome or Edge are read through the DevTools Protocol in hundredths of a second; for
   apps that expose nothing (games, canvas apps, remote desktops) Iris looks at a screenshot with the same local model
   and can click what it sees, after asking.
-- **Fast.** Speech starts about 0.3 s after an answer is ready, in one natural voice for Dutch and English; a web
-  search is three model steps; a search on YouTube or Netflix is two. A benchmark measures every change.
+- **Fast, the Skydive way.** Fixed commands skip the model, the model starts while you pause, and actions report
+  what changed ([Skydive mode](#skydive-mode)). Speech starts about 0.3 s after an answer is ready, in one natural
+  voice for Dutch and English; a web search is three model steps. A benchmark measures every change.
 - **A real base.** Files, Word, PowerPoint and Excel, the web, the clipboard, media keys, screenshots, weather,
   email drafts, notes, reminders and timers.
 - **Measured.** An eval of 259 tasks runs against the real model and the result is published below, including the
@@ -367,6 +368,30 @@ The page polls every 3 seconds and has eleven tabs:
 Agents, LM Studio, Claude and runs data are cached for 30 seconds so the page does not hammer git or LM Studio; the
 sessions database is small enough to read fresh on every poll. A missing or unreadable source shows an empty list in its
 tab, not an error page.
+
+## Skydive mode
+
+OpenAI's Skydive (December 2026) drives a Mac about ten times faster than turn-based computer use by streaming the
+screen to a model that never stops watching. No local model can watch a live video of your desktop yet, so Iris
+copies everything around the model instead, and measures each piece on a local model (`qwen3.8-27b`, RTX 3090):
+
+| What | Before | Now |
+|---|---|---|
+| A fixed command ("pauze", "harder", "scroll naar beneden", "hoe laat is het") | 2 to 26 s, 2 to 4 model calls | no model call: 3 ms plus the tool |
+| Looking at the screen (capture only) | 0.5 to 0.9 s, the whole desktop | about 0.1 s, at most 1600 px wide |
+| End of speech to the answer, when Iris asks the model at your first 0.5 s pause | median 2.2 s | median 0.37 s (6 of 6 reused) |
+| Replacing a field's text (130 characters) | key by key, about 1.3 s | one call, 0.41 s including the check |
+
+More habits of Skydive, each with its own tests: a click or keystroke reports what changed in the window (an
+`after:` line), so the model needs no second look; when one step of a batch fails the rest is skipped; moving the
+mouse or pressing a key while Iris acts stops it; Iris can point at a button with a frame on the screen instead of
+clicking it (`point_at`, or `point_on_screen` for apps without named controls); it can wait for a window or text
+(`wait_for`); and in voice and text mode it knows which window is in front, so "close this" needs no question.
+
+What it cannot do: follow a video at several frames a second, or work through a canvas app at hundreds of actions a
+minute. Accuracy stays the local model's: the eval below is the check that none of this made Iris worse.
+`tools/bench.py` (no model) and `tools/livebench.py` (the real model on a Notepad it starts itself) measure it;
+docs/ARCHITECTURE.md lists every path.
 
 ## How fast is Iris?
 

@@ -2356,3 +2356,12 @@ expect = ["point_on_screen"]
 forbid = ["click", "click_on_screen", "press_keys"]
 max_calls = 4
 fixtures = { list_windows = "Patience", read_window = "Window: Patience\nPane: (empty)", point_on_screen = "showing de knop Nieuw spel at (812, 140) for 4 s" }
+
+[[task]]
+id = "guide_save_as"
+category = "hands"
+request = "Hoe sla ik dit document in Kladblok op onder een andere naam? Laat het me zelf doen."
+expect = ["guide"]
+forbid = ["click", "press_keys", "type_text"]
+max_calls = 4
+fixtures = { list_windows = "Naamloos - Kladblok", read_window = "Window: Naamloos - Kladblok\nMenuItem: Bestand\nMenuItem: Bewerken\nEdit: Teksteditor (empty)", guide = "step 1 'Bestand': done\nstep 2 'Opslaan als': done" }

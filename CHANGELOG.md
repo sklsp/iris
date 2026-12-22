@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skydive: a new safe tool `guide` teaches a task of a few clicks: it marks one control at a time with a short label and waits until you did that step (the window or the window list changes) before marking the next; it never clicks itself.
 - `python -m iris timings` reports the Skydive paths: fixed commands that ran without the model (with their median time) and how many early answers were reused. `iris eval-compare` adds a line over the tasks both reports share, every run and its tool calls.
 - Skydive: in voice and text mode the model hears which window is in front (`(window in front: <title>)` after the request), so "close this" or "type here" needs no list_windows; Iris's own windows never count, a prefetch made with another window in front is not reused, and the eval and the bench run without it. `tools/livebench.py` gained two "this window" tasks.
 - Every request now writes a `timing` line to the journal with its total time, model time and tool time; `python -m iris timings` summarises them (median and p90 turn time, the model's share of all the time, the slowest tools).

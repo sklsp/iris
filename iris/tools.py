@@ -506,6 +506,15 @@ def click(window: str, control: str) -> str:
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
+def _marker(c: Any, seconds: float, label: str) -> Any:
+    """Start the click-through marker (iris.pointer, its own process) around control c; the Popen comes back so a
+    caller that knows the step is done can end its own marker early."""
+    r = c.rectangle()
+    return subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
+                             str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> str:
     """Show a click-through marker around a control so the user can see where to click. It never clicks, types or moves
     the mouse.
@@ -514,13 +523,53 @@ def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> 
     w = _window(window)
     c = _control(w, control)
     _named_in_full(control, c)
-    r = c.rectangle()
     seconds = max(1.0, min(15.0, seconds))  # a marker up longer than this stops being a hint
-    subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
-                      str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _marker(c, seconds, label)
     return (f"showing {c.element_info.control_type} '{c.window_text()}' in '{w.window_text()}' "
             f"for {seconds:g} s")
+
+
+def _screen_state(window: str) -> tuple[str, list[str]]:
+    """What guide watches for a step being done: the window's read ("" once it is gone) and every window title."""
+    try:
+        read = read_window(window)
+    except LookupError:
+        read = ""
+    return read, [w.window_text() for w in _windows()]
+
+
+def guide(window: str, steps: list[Any], seconds: float = 30, *, sleep: Callable[[float], object] = time.sleep,
+          clock: Callable[[], float] = time.monotonic) -> str:
+    """Teach the user a few clicks: mark each step's control in turn and wait until the user did it (the window or the
+    window list changes), then mark the next. It never clicks, types or moves the mouse itself; a step the user does
+    not take within `seconds` ends the guide there.
+
+    steps is a list of {"control": name, "label": short hint}, 1 to 8 of them; seconds per step is clamped 5 to 120."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        return "error: give 1 to 8 steps, each {\"control\": name, \"label\": short hint}"
+    if not all(isinstance(s, dict) and isinstance(s.get("control"), str) and s["control"].strip() for s in steps):
+        return "error: every step needs a control name, as read_window lists it"
+    seconds = max(5.0, min(120.0, seconds))
+    done: list[str] = []
+    for n, step in enumerate(steps, 1):
+        w = _window(window)
+        try:
+            c = _control(w, step["control"])
+            _named_in_full(step["control"], c)
+        except LookupError as exc:  # the next control is not there (yet): say how far the guide got
+            return "\n".join([*done, f"step {n}: {exc}"])
+        before = _screen_state(window)
+        marker = _marker(c, seconds, str(step.get("label") or f"{n}/{len(steps)}"))
+        start = clock()
+        try:
+            while _screen_state(window) == before:
+                if clock() - start >= seconds:
+                    return "\n".join([*done, f"step {n} '{c.window_text()}': not done within {seconds:g} s; stopped"])
+                sleep(0.25)
+        finally:
+            marker.terminate()  # this step's own marker, by its own handle: the next one replaces it
+        done.append(f"step {n} '{c.window_text()}': done")
+    return "\n".join(done)
 
 
 def _escape_keys(text: str) -> str:
@@ -1164,6 +1213,13 @@ TOOLS = {t.name: t for t in [
                      " asks where something is or how to do it themselves; it never clicks or types.",
          {"window": S, "control": S, "label": S, "seconds": {"type": "number"}}, ["window", "control"], SAFE,
          point_at),
+    Tool("guide", "Teach the user a few clicks in one window: mark the first step's control with a short label, wait"
+                  " until the user did it, then mark the next. Use it when the user asks how to do something that"
+                  " takes 2 to 8 clicks and wants to do it themselves; it never clicks. Controls as read_window lists"
+                  " them; seconds is the wait per step (5 to 120, default 30).",
+         {"window": S, "steps": {"type": "array", "items": {"type": "object", "properties": {"control": S, "label": S},
+                                                            "required": ["control"]}},
+          "seconds": {"type": "number"}}, ["window", "steps"], SAFE, guide),
     Tool("scroll", "Scroll up or down inside a desktop app's window (mouse wheel at its center). For a web page in"
                    " Brave, Chrome or Edge, use browser_scroll instead.",
          {"window": S, "direction": {"type": "string", "enum": ["up", "down"]},

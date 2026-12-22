@@ -5,6 +5,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 import urllib.error
 import zlib
 from collections.abc import Callable
@@ -231,6 +232,20 @@ def look_at_screen(question: str, window: str = "") -> str:
     return _ask(_capture(area), llm.see, question) or "error: the model saw nothing it could describe"
 
 
+def _locate(area: tuple[int, int, int, int], target: str) -> tuple[tuple[int, int] | None, str]:
+    """The model's eyes on the area: ((x, y) in screen pixels from its 0..1000 answer, ""), or (None, an error string).
+
+    Shared by click_on_screen and point_on_screen so both map a found target onto the same pixel."""
+    found = _ask(_capture(area), llm.locate, target)
+    m = re.fullmatch(r"(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)", found)
+    if not m:
+        return None, found if found.startswith("error:") else f"error: could not find {target!r} on the screen"
+    left, top, width, height = area
+    x = left + round(float(m[1]) / 1000 * width)
+    y = top + round(float(m[2]) / 1000 * height)
+    return (x, y), ""
+
+
 def click_on_screen(target: str, window: str = "") -> str:
     """Find `target` (in words) on the screen or in one window with the model's eyes, and left-click its center:
     the fallback for buttons click can not find by name."""
@@ -238,17 +253,34 @@ def click_on_screen(target: str, window: str = "") -> str:
         area = _area(window)
     except LookupError as exc:
         return f"error: {exc}"
-    found = _ask(_capture(area), llm.locate, target)
-    m = re.fullmatch(r"(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)", found)
-    if not m:
-        return found if found.startswith("error:") else f"error: could not find {target!r} on the screen"
-    left, top, width, height = area
-    x = left + round(float(m[1]) / 1000 * width)
-    y = top + round(float(m[2]) / 1000 * height)
+    point, error = _locate(area, target)
+    if point is None:
+        return error
+    x, y = point
     windll.user32.SetCursorPos(x, y)
     windll.user32.mouse_event(2, 0, 0, 0, 0)   # left down
     windll.user32.mouse_event(4, 0, 0, 0, 0)   # left up
     return f"clicked {target!r} at ({x}, {y}); look again if you need to check what happened"
+
+
+def point_on_screen(target: str, label: str = "", window: str = "", seconds: float = 4) -> str:
+    """Show where `target` (in words) is with a see-through marker for a few seconds, so the user can find what the
+    model sees. It never clicks or moves the mouse; like tools.point_at, the marker is its own process
+    (iris.pointer), started with Popen and never waited on."""
+    try:
+        area = _area(window)
+    except LookupError as exc:
+        return f"error: {exc}"
+    point, error = _locate(area, target)
+    if point is None:
+        return error
+    x, y = point
+    seconds = max(1.0, min(15.0, seconds))  # a marker up longer than this stops being a hint
+    box = 40  # the marker's side in pixels; centred on the point so even a small target stays visible
+    subprocess.Popen([sys.executable, "-m", "iris.pointer", str(x - box // 2), str(y - box // 2),
+                      str(box), str(box), f"{seconds:g}", label],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return f"showing {target} at ({x}, {y}) for {seconds:g} s"
 
 
 def close_window(title: str) -> str:

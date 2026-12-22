@@ -569,6 +569,44 @@ def focus_window(title: str) -> str:
     return f"focused {w.window_text()!r}"
 
 
+def _wait_hit(window: str, text: str) -> tuple[str, str] | None:
+    """The full title and read of the first window whose title contains `window` and whose read holds `text` (both
+    case-insensitive); None when it is not there yet. A window that vanishes between listing and reading counts as
+    not there yet, so the next poll looks again."""
+    for w in _windows():
+        if window.lower() not in w.window_text().lower():
+            continue
+        if not text:
+            return w.window_text(), ""
+        try:
+            read = read_window(window)
+        except Exception:  # gone between the list and the read: another matching window may still be there
+            continue
+        if text.lower() in read.lower():
+            return w.window_text(), read
+    return None
+
+
+def wait_for(window: str, text: str = "", seconds: float = 10, *, sleep: Callable[[float], object] = time.sleep,
+             clock: Callable[[], float] = time.monotonic) -> str:
+    """Poll every 0.25 s until a window whose title contains `window` exists and, when text is given, its read_window
+    holds that text (case-insensitive). seconds is clamped to 0.5..30 so one wait can never stall an answer for long.
+    The operator registers this tool by hand; it stays out of TOOLS."""
+    seconds = max(0.5, min(30.0, seconds))
+    start = clock()
+    while True:
+        hit = _wait_hit(window, text)
+        if hit is not None:
+            title, read = hit
+            # the read is capped at 1500 characters so one wait stays readable for the model
+            return f"found {title}" + (f"\n{read[:1500]}" if text else "")
+        elapsed = clock() - start
+        if elapsed >= seconds:
+            shown = f"{text} " if text else ""  # without a text there is nothing to name after "show"
+            return f"error: {window} did not show {shown}within {seconds:g} s; it may still be loading, or ask the user"
+        sleep(min(0.25, seconds - elapsed))
+
+
 def _scroll_at(x: int, y: int, delta: int) -> None:
     import ctypes
 

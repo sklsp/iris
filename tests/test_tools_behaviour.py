@@ -444,6 +444,114 @@ def test_replace_falls_back_to_keys_when_set_value_raises(monkeypatch):
     assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
 
 
+# --- wait_for polls until a window or text is there -----------------------------
+class _WaitClock:
+    """A clock and a sleep that move together: every sleep advances the clock by what it was asked to wait."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def now(self):
+        return self.t
+
+    def nap(self, seconds):
+        self.t += float(seconds)
+
+
+def test_wait_for_found_at_once(monkeypatch):
+    clock = _WaitClock()
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Chrome - Docs")]))
+
+    out = tools.wait_for("docs", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Chrome - Docs"  # the full title, not the part that matched
+
+
+def test_wait_for_found_on_the_third_poll(monkeypatch):
+    clock = _WaitClock()
+    win = FakeWindow("Notepad")
+    polls: list[int] = []
+
+    def fake_windows():  # the window only appears on the third poll, like an app still starting up
+        polls.append(len(polls) + 1)
+        return [win] if len(polls) >= 3 else []
+
+    monkeypatch.setattr(tools, "_windows", fake_windows)
+
+    out = tools.wait_for("notepad", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Notepad"
+    assert polls == [1, 2, 3]
+
+
+def test_wait_for_text_found_only_after_the_read_changes(monkeypatch):
+    clock = _WaitClock()
+    reads = ["Loading...", "Document saved"]
+    asked: list[str] = []
+
+    def fake_read(title):
+        asked.append(title)
+        return reads[min(len(asked), len(reads)) - 1]
+
+    monkeypatch.setattr(tools, "read_window", fake_read)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad")]))
+
+    out = tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now)
+
+    assert asked == ["notepad", "notepad"]  # the first read had no text; the second one did
+    assert out == "found Notepad\nDocument saved"
+
+
+def test_wait_for_times_out_with_text(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Chrome")])
+    monkeypatch.setattr(tools, "read_window", lambda title: "still loading")
+
+    out = tools.wait_for("chrome", "ready", seconds=1.0, sleep=clock.nap, clock=clock.now)
+
+    assert out == ("error: chrome did not show ready within 1 s; it may still be loading, or ask the user")
+
+
+def test_wait_for_times_out_without_text_and_clamps_seconds_up(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", list)
+
+    out = tools.wait_for("chrome", seconds=0.01, sleep=clock.nap, clock=clock.now)  # below the floor of 0.5 s
+
+    assert out == "error: chrome did not show within 0.5 s; it may still be loading, or ask the user"
+
+
+def test_wait_for_clamps_seconds_down_to_thirty(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", list)
+
+    out = tools.wait_for("chrome", seconds=99, sleep=clock.nap, clock=clock.now)  # above the ceiling of 30 s
+
+    assert out == "error: chrome did not show within 30 s; it may still be loading, or ask the user"
+
+
+def test_wait_for_matches_window_and_text_case_insensitively(monkeypatch):
+    clock = _WaitClock()
+    field = FakeControl(text="Status", kind="Edit", value="Ready")
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Chrome - Docs", [field])]))
+
+    out = tools.wait_for("CHROME", "ready", sleep=clock.nap, clock=clock.now)
+
+    assert out == ("found Chrome - Docs\n"
+                   "Window: Chrome - Docs\n"
+                   "Edit: Status = 'Ready'")
+
+
+def test_wait_for_caps_the_read_at_1500_characters(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Big")])
+    monkeypatch.setattr(tools, "read_window", lambda title: "x" * 2000)
+
+    out = tools.wait_for("big", "x", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Big\n" + "x" * 1500
+
+
 # --- _settled / _changes (actions report what changed) --------------------------
 def test_settled_stops_when_two_reads_match():
     answers = ["a", "b", "b"]

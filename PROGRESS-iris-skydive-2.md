@@ -1,5 +1,5 @@
 - [x] L1. L1 a reflex ends the recording early (2635 passed in 107.99s)
 - [x] L2. L2 replace a field's text at once (2640 passed in 108.87s)
-- [ ] L3. L3 wait_for: wait until a window or text is there
+- [x] L3. L3 wait_for: wait until a window or text is there (2648 passed in 108.36s)
 - [ ] L4. L4 point_at: show where to click
 - [ ] L5. L5 docs and changelog

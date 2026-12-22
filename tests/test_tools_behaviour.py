@@ -354,6 +354,236 @@ def test_type_text_without_into_types_into_the_window(monkeypatch):
     assert win.keys == [("plain", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
 
 
+# --- replace=true sets the text through the UIA Value pattern when it can ------
+class FakeValueEdit(FakeControl):
+    """An Edit whose iface_value models a real UIA Value pattern: SetValue replaces CurrentValue at once and is
+    recorded; a read-only field makes SetValue raise like COM does."""
+
+    def __init__(self, text="", value=None, read_only=False, set_raises=False, no_pattern=False):
+        super().__init__(text=text, kind="Edit", value=value)
+        self.read_only = read_only
+        self.set_raises = set_raises
+        self.no_pattern = no_pattern
+        self.set_values: list[str] = []
+
+    @property
+    def iface_value(self):
+        if self.no_pattern:  # a control without the pattern raises on the attribute itself, like pywinauto does
+            raise RuntimeError("no Value pattern")
+        edit = self
+
+        class _Value:
+            CurrentIsReadOnly = edit.read_only
+
+            @property
+            def CurrentValue(self):
+                return edit._value
+
+            def SetValue(self, text):  # COM names the method this way; we mirror it exactly
+                if edit.set_raises:
+                    raise RuntimeError("SetValue refused")
+                edit.set_values.append(text)
+                edit._value = text  # a real pattern changes the value at once
+
+        return _Value()
+
+
+def test_replace_uses_set_value_once_and_never_types_keys(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old")
+    win = FakeWindow("Notepad", [field])
+    _install_desktop(monkeypatch, FakeDesktop([win]))
+
+    out = tools.type_text("notepad", "new text", into="name", replace=True)
+
+    assert field.set_values == ["new text"]  # one SetValue with the whole text...
+    assert field.keys == []  # ...and not a single key pressed
+    assert tools._value(field) == "new text"  # the pattern shows the new value to read_window right away
+    assert out == ("typed 8 characters into 'name'\n"
+                   "after: + Edit: Name = 'new text'\n- Edit: Name = 'old'")
+
+
+def test_replace_falls_back_to_keys_on_a_read_only_field(monkeypatch):
+    field = FakeValueEdit(text="Name", value="locked", read_only=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    out = tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []  # SetValue was never attempted: CurrentIsReadOnly said no first
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+    assert out == "typed 3 characters into 'name'\nafter: no visible change"
+
+
+def test_replace_falls_back_to_keys_without_a_value_pattern(monkeypatch):
+    field = FakeValueEdit(text="Name", value=None, no_pattern=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+def test_replace_false_never_uses_set_value(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old")
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "more", into="name")  # replace defaults to False: the text is appended by typing
+
+    assert field.set_values == []
+    assert field.keys == [("more", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+def test_replace_falls_back_to_keys_when_set_value_raises(monkeypatch):
+    field = FakeValueEdit(text="Name", value="old", set_raises=True)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad", [field])]))
+
+    tools.type_text("notepad", "abc", into="name", replace=True)
+
+    assert field.set_values == []  # nothing landed through the pattern...
+    assert tools._value(field) == "old"
+    assert field.keys == [("^a{BACKSPACE}", {}), ("abc", {"with_spaces": True, "with_newlines": True, "pause": 0.01})]
+
+
+# --- wait_for polls until a window or text is there -----------------------------
+class _WaitClock:
+    """A clock and a sleep that move together: every sleep advances the clock by what it was asked to wait."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def now(self):
+        return self.t
+
+    def nap(self, seconds):
+        self.t += float(seconds)
+
+
+def test_wait_for_found_at_once(monkeypatch):
+    clock = _WaitClock()
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Chrome - Docs")]))
+
+    out = tools.wait_for("docs", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Chrome - Docs"  # the full title, not the part that matched
+
+
+def test_wait_for_found_on_the_third_poll(monkeypatch):
+    clock = _WaitClock()
+    win = FakeWindow("Notepad")
+    polls: list[int] = []
+
+    def fake_windows():  # the window only appears on the third poll, like an app still starting up
+        polls.append(len(polls) + 1)
+        return [win] if len(polls) >= 3 else []
+
+    monkeypatch.setattr(tools, "_windows", fake_windows)
+
+    out = tools.wait_for("notepad", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Notepad"
+    assert polls == [1, 2, 3]
+
+
+def test_wait_for_text_found_only_after_the_read_changes(monkeypatch):
+    clock = _WaitClock()
+    reads = ["Loading...", "Document saved"]
+    asked: list[str] = []
+
+    def fake_read(w):
+        asked.append(w.window_text())
+        return reads[min(len(asked), len(reads)) - 1]
+
+    monkeypatch.setattr(tools, "_read", fake_read)
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Notepad")]))
+
+    out = tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now)
+
+    assert asked == ["Notepad", "Notepad"]  # the first read had no text; the second one did
+    assert out == "found Notepad\nDocument saved"
+
+
+def test_wait_for_times_out_with_text(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Chrome")])
+    monkeypatch.setattr(tools, "read_window", lambda title: "still loading")
+
+    out = tools.wait_for("chrome", "ready", seconds=1.0, sleep=clock.nap, clock=clock.now)
+
+    assert out == ("error: chrome did not show ready within 1 s; it may still be loading, or ask the user")
+
+
+def test_wait_for_times_out_without_text_and_clamps_seconds_up(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", list)
+
+    out = tools.wait_for("chrome", seconds=0.01, sleep=clock.nap, clock=clock.now)  # below the floor of 0.5 s
+
+    assert out == "error: chrome did not show within 0.5 s; it may still be loading, or ask the user"
+
+
+def test_wait_for_clamps_seconds_down_to_thirty(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", list)
+
+    out = tools.wait_for("chrome", seconds=99, sleep=clock.nap, clock=clock.now)  # above the ceiling of 30 s
+
+    assert out == "error: chrome did not show within 30 s; it may still be loading, or ask the user"
+
+
+def test_wait_for_matches_window_and_text_case_insensitively(monkeypatch):
+    clock = _WaitClock()
+    field = FakeControl(text="Status", kind="Edit", value="Ready")
+    _install_desktop(monkeypatch, FakeDesktop([FakeWindow("Chrome - Docs", [field])]))
+
+    out = tools.wait_for("CHROME", "ready", sleep=clock.nap, clock=clock.now)
+
+    assert out == ("found Chrome - Docs\n"
+                   "Window: Chrome - Docs\n"
+                   "Edit: Status = 'Ready'")
+
+
+def test_wait_for_reads_each_matching_window_itself(monkeypatch):
+    # two windows match "notepad"; only the second shows the text, so its own title and read come back
+    clock = _WaitClock()
+    first = FakeWindow("Notepad", [FakeControl(text="Loading", kind="Text")])
+    second = FakeWindow("*Notepad", [FakeControl(text="Saved", kind="Text")])
+    _install_desktop(monkeypatch, FakeDesktop([first, second]))
+
+    out = tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found *Notepad\nWindow: *Notepad\nText: Saved"
+
+
+def test_wait_for_skips_other_windows_and_one_that_vanishes_mid_read(monkeypatch):
+    # an unrelated window is passed over; the first match is gone when it is read, so the second match answers
+    clock = _WaitClock()
+    gone = FakeWindow("Notepad (closing)")
+    other = FakeWindow("Chrome")
+    alive = FakeWindow("Notepad", [FakeControl(text="Saved", kind="Text")])
+    real_read = tools._read
+
+    def read(w):
+        if w is gone:
+            raise RuntimeError("window closed")
+        return real_read(w)
+
+    monkeypatch.setattr(tools, "_read", read)
+    monkeypatch.setattr(tools, "_windows", lambda: [other, gone, alive])
+
+    assert tools.wait_for("notepad", "saved", sleep=clock.nap, clock=clock.now) == (
+        "found Notepad\nWindow: Notepad\nText: Saved")
+
+
+def test_wait_for_caps_the_read_at_1500_characters(monkeypatch):
+    clock = _WaitClock()
+    monkeypatch.setattr(tools, "_windows", lambda: [FakeWindow("Big")])
+    monkeypatch.setattr(tools, "_read", lambda w: "x" * 2000)
+
+    out = tools.wait_for("big", "x", sleep=clock.nap, clock=clock.now)
+
+    assert out == "found Big\n" + "x" * 1500
+
+
 # --- _settled / _changes (actions report what changed) --------------------------
 def test_settled_stops_when_two_reads_match():
     answers = ["a", "b", "b"]

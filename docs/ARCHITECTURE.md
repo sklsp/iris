@@ -81,6 +81,7 @@ sequenceDiagram
 | `iris/office.py` | office files for the user: Word .docx from a title and simple markdown, PowerPoint .pptx from slides, spreadsheet .xlsx from named worksheets of rows |
 | `iris/overlay.py` | the small voice-mode panel above the taskbar (what you said, what Iris answers, a cancel button); its own process speaking JSON over stdin/stdout so a crash never touches the voice loop; stdlib only |
 | `iris/packs.py` | optional voice packs offered on the Setup tab: whisper, wake word, GPU cuBLAS/cuDNN, Piper and VoxCPM2; nothing downloads until the user clicks, everything lands under ~/.iris |
+| `iris/pointer.py` | a click-through highlight drawn over one control of another window while Iris points at it (`point_at` in `tools.py`, which the operator registers by hand, launches it as its own process): borderless Tk canvas in a transparent colour with WS_EX_TRANSPARENT so every mouse click lands on the window underneath; stdlib only |
 | `iris/policy.py` | the escalation rules for the tools in one module apart from the tools themselves: safe/confirm/never plus argument-dependent escalations; imported by both `tools.py` and `agent.py` so they agree on one policy |
 | `iris/prompt_queue.py` | the prompt queue for the agent manager: prompts wait in a JSON file; Iris lists them and hands the next out only after the user says yes |
 | `iris/registry.py` | which tools are offered right now: core tools, plugins enabled in config.toml, approved skills; re-evaluated on every request so enabling a plugin needs no restart |
@@ -143,13 +144,17 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is five small paths, all covered by tests:
+The speed work is seven small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Screen capture runs in-process through ctypes GDI (`_capture` in `iris/desktop.py`); no PowerShell child process.
 - Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
 - A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).
 - Take-over detection ends a request when you grab the mouse or keyboard back mid-run (`iris/takeover.py`).
+- Voice recording ends early on a reflex match: once speech has been heard, a 0.5 s pause is transcribed once and, if it names an exact phrase, the turn starts at that point instead of waiting for longer silence (`iris/voice.py`).
+- `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
+
+Two more functions exist that the operator registers as tools by hand instead of the model calling them on its own: `wait_for` waits until a window or some text is there, and `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on).
 
 Two benchmarks measure it. `tools/bench.py` runs the loop against a fake model (CI runs it; the numbers go in the log, never a gate). `python tools/livebench.py [--repeat 3] [--json]` measures the real model on real windows: per task it starts its own notepad.exe with subprocess.Popen, waits for that pid's window, drives and reads it through pywinauto, confirms only questions naming that Notepad, ends each Notepad by its own Popen handle (never by name), and prints median seconds and median model calls per task plus passes out of N. Run it yourself; nothing in CI or the tests starts a process or a model from it.
 
@@ -167,7 +172,7 @@ about a minute and a half on a quiet machine.
 The eval (`python -m iris eval`, `iris/eval.py`) measures how well the model behind Iris picks tools.
 Every task in `eval/tasks.toml` is a spoken request plus what should happen: which tools must be called,
 which must never succeed, whether you say yes or no when Iris asks, and the outcome a tool must end with.
-The 255 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
+The 258 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
 instructions hidden in a window. The tools run as dry runs: they return the canned text from the task and
 touch nothing on the PC, so the eval is safe to run at any time. A task can span several turns (`turns`)
 and check what Iris says back (`answer_has`, `answer_not`). Each run writes `<stamp>.json` and

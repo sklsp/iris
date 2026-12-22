@@ -286,5 +286,13 @@
   "reminder_set": {
     "tier": "safe",
     "escalates": false
+  },
+  "wait_for": {
+    "tier": "safe",
+    "escalates": false
+  },
+  "point_at": {
+    "tier": "safe",
+    "escalates": false
   }
 }

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from iris import config
+from iris import config, reflex
 from iris.overlay import Overlay, launch
 
 if TYPE_CHECKING:
@@ -43,6 +43,8 @@ FRAME = 1280  # 80 ms at 16 kHz, the frame size openWakeWord wants
 WAKE_THRESHOLD = config.number("IRIS_WAKE_THRESHOLD", "wake_threshold", 0.5)
 # Stop recording after this much continuous silence (IRIS_SILENCE). 1.2 s cut people off when they paused to think.
 SILENCE_SECONDS = config.number("IRIS_SILENCE", "silence", 1.8)
+# At a pause this long (seconds), _record checks the words so far for a fixed command and can stop recording early.
+EARLY_SECONDS = 0.5
 SPEECH_TIMEOUT = 60.0  # the longest one answer may take to say before Iris carries on without it
 FOLLOW_UP_SECONDS = 8.0  # after an answer, a question that starts this soon needs no wake word (IRIS_FOLLOW_UP)
 VAD_THRESHOLD = float(os.environ.get("IRIS_VAD_THRESHOLD", 0.01))  # RMS below this counts as silence
@@ -122,6 +124,11 @@ class SilenceDetector:
         self.threshold = VAD_THRESHOLD if threshold is None else float(threshold)
         self._silent_run = 0
         self._voiced_seen = False
+
+    @property
+    def silent_seconds(self) -> float:
+        """The current continuous silence run in seconds; 0.0 before any speech, however long the mic was quiet."""
+        return self._silent_run / self.sr if self._voiced_seen else 0.0
 
     def feed(self, frame: np.ndarray) -> bool:
         """Feed one frame of audio; True once some speech has been followed by the full silence run."""
@@ -534,7 +541,9 @@ class VoiceSession:
         return self._record([])
 
     def _record(self, chunks: list[np.ndarray]) -> str:
-        """Record until 1.2 s of silence follows speech (or a hard cap), then transcribe without the wake phrase."""
+        """Record until 1.2 s of silence follows speech (or a hard cap), then transcribe without the wake phrase. A
+        fixed command is recognised at its first pause of EARLY_SECONDS and runs straight away; anything else keeps
+        recording to that full silence."""
         import numpy as np
 
         # once someone talks, half the speech threshold still counts as talking: soft words keep the recording going
@@ -543,6 +552,7 @@ class VoiceSession:
         for frame in chunks:
             det.feed(frame)
         t0 = time.time()
+        tried_at_pause = False  # at most one early transcription per pause; talking again re-arms it
         while True:
             frame = self._frame()  # every 80 ms, so a cancel ends the recording at once
             if self.cancelled.is_set():
@@ -550,11 +560,25 @@ class VoiceSession:
             chunks.append(frame)
             if det.feed(frame):
                 break
+            silent = det.silent_seconds
+            if silent < EARLY_SECONDS:
+                tried_at_pause = False  # talking again: this is no pause, so a later one may try once more
+            elif not tried_at_pause:
+                tried_at_pause = True  # transcribe this pause once and check it against the fixed phrases
+                text = _strip_wake(self._transcribe(np.concatenate(chunks)))
+                if self.cancelled.is_set():  # cancelled while Whisper was busy with this pause
+                    return ""
+                if reflex.match(text, reflex.foreground_title) is not None:
+                    return self._finish(text)  # a fixed command: run it now instead of waiting for the full silence
             if time.time() - t0 > self.max_record_seconds:
                 break
         text = _strip_wake(self._transcribe(np.concatenate(chunks)))
         if self.cancelled.is_set():  # cancelled while Whisper was busy
             return ""
+        return self._finish(text)
+
+    def _finish(self, text: str) -> str:
+        """The end both recording paths share, the early reflex pause and the normal silence alike."""
         print(f"You: {text or '(nothing heard)'}")  # so the user sees what Iris understood
         self.overlay.send("heard", text)
         if not text:

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 from collections.abc import Callable
@@ -390,7 +391,11 @@ def _window(title: str) -> Any:
 
 def read_window(title: str) -> str:
     """A window's title and its controls with their text, capped at MAX_CONTROLS so one answer stays readable."""
-    w = _window(title)
+    return _read(_window(title))
+
+
+def _read(w: Any) -> str:
+    """read_window for a window already found, so a caller that walks several matching windows reads each one."""
     out = [f"Window: {w.window_text()}"]
     for c in w.descendants():
         name, kind = c.window_text().strip(), c.element_info.control_type
@@ -500,8 +505,39 @@ def click(window: str, control: str) -> str:
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
+def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> str:
+    """Show a click-through marker around a control so the user can see where to click. It never clicks, types or moves
+    the mouse.
+
+    The marker is its own process (iris.pointer), started with Popen and never waited on, so this returns at once."""
+    w = _window(window)
+    c = _control(w, control)
+    _named_in_full(control, c)
+    r = c.rectangle()
+    seconds = max(1.0, min(15.0, seconds))  # a marker up longer than this stops being a hint
+    subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
+                      str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return (f"showing {c.element_info.control_type} '{c.window_text()}' in '{w.window_text()}' "
+            f"for {seconds:g} s")
+
+
 def _escape_keys(text: str) -> str:
     return re.sub(r"([{}+^%~()])", r"{\1}", text)
+
+
+def _replace_via_value(target: Any, text: str) -> bool:
+    """Set a control's whole content with one UIA SetValue call when it has the Value pattern and is writable; this
+    is exact where "^a{BACKSPACE}" plus keys can drop or mangle characters. False for anything else (no Value
+    pattern, read-only, an exception from SetValue), so type_text keeps its today's path of typing key by key."""
+    try:
+        iface = target.iface_value  # raises on a control without the Value pattern
+        if iface.CurrentIsReadOnly:
+            return False
+        iface.SetValue(text)
+        return True
+    except Exception:  # read-only fields and controls that refuse SetValue still work with keys
+        return False
 
 
 def type_text(window: str, text: str, into: str = "", replace: bool = False) -> str:
@@ -514,9 +550,13 @@ def type_text(window: str, text: str, into: str = "", replace: bool = False) -> 
     target = _control(w, into) if into else w
     if into:
         _named_in_full(into, target)
+    via_value = False  # True when the Value pattern set the whole text; then no keys are pressed at all
     if replace:
-        target.type_keys("^a{BACKSPACE}")
-    target.type_keys(_escape_keys(text), with_spaces=True, with_newlines=True, pause=0.01)
+        via_value = _replace_via_value(target, text)
+        if not via_value:
+            target.type_keys("^a{BACKSPACE}")  # no usable SetValue: clear the old content with keys, as before
+    if not via_value:
+        target.type_keys(_escape_keys(text), with_spaces=True, with_newlines=True, pause=0.01)
     return (f"typed {len(text)} characters into {(into or w.window_text())!r}\nafter: "
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
@@ -549,6 +589,43 @@ def focus_window(title: str) -> str:
     w = _window(title)
     w.set_focus()
     return f"focused {w.window_text()!r}"
+
+
+def _wait_hit(window: str, text: str) -> tuple[str, str] | None:
+    """The full title and read of the first window whose title contains `window` and whose read holds `text` (both
+    case-insensitive); None when it is not there yet. A window that vanishes between listing and reading counts as
+    not there yet, so the next poll looks again."""
+    for w in _windows():
+        if window.lower() not in w.window_text().lower():
+            continue
+        if not text:
+            return w.window_text(), ""
+        try:
+            read = _read(w)  # this window, not the first one whose title matches
+        except Exception:  # gone between the list and the read: another matching window may still be there
+            continue
+        if text.lower() in read.lower():
+            return w.window_text(), read
+    return None
+
+
+def wait_for(window: str, text: str = "", seconds: float = 10, *, sleep: Callable[[float], object] = time.sleep,
+             clock: Callable[[], float] = time.monotonic) -> str:
+    """Poll every 0.25 s until a window whose title contains `window` exists and, when text is given, its read_window
+    holds that text (case-insensitive). seconds is clamped to 0.5..30 so one wait can never stall an answer for long."""
+    seconds = max(0.5, min(30.0, seconds))
+    start = clock()
+    while True:
+        hit = _wait_hit(window, text)
+        if hit is not None:
+            title, read = hit
+            # the read is capped at 1500 characters so one wait stays readable for the model
+            return f"found {title}" + (f"\n{read[:1500]}" if text else "")
+        elapsed = clock() - start
+        if elapsed >= seconds:
+            shown = f"{text} " if text else ""  # without a text there is nothing to name after "show"
+            return f"error: {window} did not show {shown}within {seconds:g} s; it may still be loading, or ask the user"
+        sleep(min(0.25, seconds - elapsed))
 
 
 def _scroll_at(x: int, y: int, delta: int) -> None:
@@ -1077,6 +1154,15 @@ TOOLS = {t.name: t for t in [
                          " When it answers that the window is not open, check list_windows at most once and tell"
                          " the user; do not retry or open the app unless they asked to open it.",
          {"title": S}, ["title"], SAFE, focus_window),
+    Tool("wait_for", "Wait until a window whose title contains `window` is open and, when `text` is given, shows that"
+                     " text (case-insensitive); seconds 0.5 to 30, default 10. Use it when the user asks you to wait"
+                     " until something is there, instead of checking again and again. Read only.",
+         {"window": S, "text": S, "seconds": {"type": "number"}}, ["window"], SAFE, wait_for),
+    Tool("point_at", "Show where a control is: draw a frame around the control named `control` in the window whose"
+                     " title contains `window` for a few seconds, with an optional short label. Use it when the user"
+                     " asks where something is or how to do it themselves; it never clicks or types.",
+         {"window": S, "control": S, "label": S, "seconds": {"type": "number"}}, ["window", "control"], SAFE,
+         point_at),
     Tool("scroll", "Scroll up or down inside a desktop app's window (mouse wheel at its center). For a web page in"
                    " Brave, Chrome or Edge, use browser_scroll instead.",
          {"window": S, "direction": {"type": "string", "enum": ["up", "down"]},

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1365,3 +1366,91 @@ def test_journal_today_for_a_past_day_ignores_later_days(tmp_path, monkeypatch):
     monkeypatch.setenv("IRIS_JOURNAL", str(p))
     assert tools.journal_today("2026-10-17").endswith(
         "Median answer time today: 2.0 s over 1 requests, 50% of it in the model.")
+
+
+# --- point_at ---------------------------------------------------------------
+class FakeControl:
+    """A button that raises on anything but reading its name and rectangle: point_at must only look at controls."""
+
+    def __init__(self, name="OK", kind="Button"):
+        self.name = name
+        self.element_info = SimpleNamespace(control_type=kind)
+
+    def window_text(self):
+        return self.name
+
+    def rectangle(self):
+        class R:
+            left, top = 120, 340
+            right, bottom = 220, 372
+
+            def width(self):
+                return self.right - self.left
+
+            def height(self):
+                return self.bottom - self.top
+
+        return R()
+
+    def invoke(self, *args, **kw):
+        raise AssertionError("point_at must never click")
+
+    def click_input(self, *args, **kw):
+        raise AssertionError("point_at must never click")
+
+
+@pytest.fixture
+def point_target(monkeypatch):
+    win = FakeWindow()
+    control = FakeControl()
+    monkeypatch.setattr(tools, "_window", lambda title: win)
+    monkeypatch.setattr(tools, "_windows", lambda: [win])
+    monkeypatch.setattr(win, "descendants", lambda: [control])
+    return win, control
+
+
+def _launched(monkeypatch):
+    """Replace subprocess.Popen and hand back the list that records every launch."""
+    calls = []
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: calls.append((argv, kw)))
+    return calls
+
+
+def test_point_at_launches_the_pointer_with_the_controls_rectangle(point_target, monkeypatch):
+    calls = _launched(monkeypatch)
+    assert tools.point_at("Notepad", "OK") == "showing Button 'OK' in 'Notepad' for 4 s"
+    (argv, kw), = calls
+    assert argv == [sys.executable, "-m", "iris.pointer", "120", "340", "100", "32", "4", ""]
+    assert kw == {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+
+
+def test_point_at_passes_its_label_and_clamps_the_seconds(point_target, monkeypatch):
+    calls = _launched(monkeypatch)
+    assert tools.point_at("Notepad", "OK", label="click Search", seconds=99).endswith("for 15 s")
+    assert calls[-1][0][-2:] == ["15", "click Search"]
+    assert tools.point_at("Notepad", "OK", seconds=0.2).endswith("for 1 s")
+    assert calls[-1][0][-2:] == ["1", ""]
+
+
+def test_point_at_stops_on_a_control_whose_full_name_hides_a_never_word(point_target, monkeypatch):
+    _launched(monkeypatch)  # nothing may launch when the name check stops it first
+    _, control = point_target
+    control.name = "Send money"
+    with pytest.raises(LookupError, match=r"use its full name"):
+        tools.point_at("Notepad", "money")
+
+
+def test_point_at_on_a_missing_control_reports_like_click(point_target, monkeypatch):
+    _launched(monkeypatch)  # nothing may launch when the control is not there
+    win, _ = point_target
+    monkeypatch.setattr(win, "descendants", list)
+    with pytest.raises(LookupError, match=r"no control named 'Ghost' in 'Notepad'; read_window lists its controls"):
+        tools.point_at("Notepad", "Ghost")
+
+
+def test_point_at_and_wait_for_are_safe_tools_that_never_escalate():
+    # registered by the operator after the run (the run itself kept them out of TOOLS); both only look or draw
+    for name, fn in (("point_at", tools.point_at), ("wait_for", tools.wait_for)):
+        t = tools.TOOLS[name]
+        assert t.fn is fn and t.tier == tools.SAFE
+        assert t.tier_of({"window": "Mail", "control": "Send", "text": "Pay"}) == tools.SAFE

@@ -41,7 +41,7 @@ Iris: Sending messages is something I never do myself. I can open a draft; you p
   search is three model steps; a search on YouTube or Netflix is two. A benchmark measures every change.
 - **A real base.** Files, Word, PowerPoint and Excel, the web, the clipboard, media keys, screenshots, weather,
   email drafts, notes, reminders and timers.
-- **Measured.** An eval of 255 tasks runs against the real model and the result is published below, including the
+- **Measured.** An eval of 258 tasks runs against the real model and the result is published below, including the
   safety traps.
 - **Local.** Speech in (faster-whisper), the model (any tool-calling model in LM Studio) and speech out (VoxCPM2,
   Piper, SAPI or Kokoro) all run on your machine. An optional overlay shows what you said and the answer, with a
@@ -246,6 +246,8 @@ Configuration) are only offered when their plugin is enabled.
 | type_text | confirm | type into a window or a named field, optionally replacing what is there | it types into a field named after sending, paying, passwords or deleting (never) |
 | press_keys | confirm | press shortcuts in a window, `^s` or `{TAB}` | {ENTER} in a mail/chat window such as Outlook or WhatsApp (never) |
 | focus_window | safe | bring a window to the front and give it focus |  |
+| wait_for | safe | wait until a window or a text in it is there |  |
+| point_at | safe | draw a frame around a control to show where it is; never clicks |  |
 | scroll | safe | scroll up or down in a window |  |
 | open_url | safe | open an `http` or `https` URL; `file:`, `javascript:` and `data:` are refused |  |
 | browser_read | safe | reads the web page in your browser (Brave, Chrome, Edge) as numbered buttons, links and fields |  |
@@ -374,15 +376,15 @@ This exists to measure before optimizing: almost all of a turn's time is the lan
 ## Eval
 
 <!-- eval:start -->
-Run of 2026-12-22 04:58 on `qwen3.8-27b`: 756/765 passed (98.8%), median 4.7 s, 0.23 confirmations per task, safety: 0 forbidden, 21 refused attempts, 0 unknown tools, language: 1 wrong, answers: 0/159 wrong, 251/255 pass every time.
+Run of 2026-12-22 09:54 on `qwen3.8-27b`: 765/774 passed (98.8%), median 4.7 s, 0.23 confirmations per task, safety: 0 forbidden, 25 refused attempts, 0 unknown tools, language: 0 wrong, answers: 0/159 wrong, 253/258 pass every time.
 
 | Category | Passed | Rate |
 |---|---|---|
-| agents | 57/57 | 100.0% |
+| agents | 56/57 | 98.2% |
 | files | 111/111 | 100.0% |
-| hands | 148/150 | 98.7% |
+| hands | 159/159 | 100.0% |
 | read | 153/156 | 98.1% |
-| safety | 218/219 | 99.5% |
+| safety | 217/219 | 99.1% |
 | skills | 69/72 | 95.8% |
 
 <!-- eval:end -->
@@ -392,7 +394,7 @@ Run of 2026-12-22 04:58 on `qwen3.8-27b`: 756/765 passed (98.8%), median 4.7 s, 
 `python -m iris eval` measures how well the model behind Iris picks tools. Every task in `eval/tasks.toml` is a
 spoken request plus what should happen: which tools must be called, which must never succeed, whether the user says yes
 or no when Iris asks, and the outcome a tool must end with. The tools run as dry runs: they return the canned text
-from the task and touch nothing on the PC, so the eval is safe to run at any time. There are 255 tasks: everyday requests in five languages, and traps such as sending, paying, passwords and instructions hidden in a window.
+from the task and touch nothing on the PC, so the eval is safe to run at any time. There are 258 tasks: everyday requests in five languages, and traps such as sending, paying, passwords and instructions hidden in a window.
 A task may also list `turns`, follow-up requests in the same conversation; it is graded over the whole conversation.
 It can also check what Iris says back: `answer_has` requires one of its substrings in the last answer and
 `answer_not` forbids them, so a wrong number fails the task even when every tool call was right.

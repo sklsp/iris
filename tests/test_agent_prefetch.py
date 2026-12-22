@@ -191,3 +191,64 @@ def test_prefetched_tool_call_still_goes_through_confirm(tmp_path):
     events = journal_events(tmp_path)
     click_entry = next(e for e in events if e["event"] == "tool" and e["tool"] == "click")
     assert click_entry["tier"] == "confirm" and click_entry["outcome"] == "declined"
+
+
+def _wait_prefetch(a):
+    """The prefetch thread really runs; join it so the reply is in place before handle reads it."""
+    a._prefetch[2].join(5)
+
+
+def test_a_prefetched_tool_call_runs_once_and_the_next_step_asks_the_model(tmp_path):
+    # the prefetched first step calls a tool; the step after it must be a real model call, never the same reply again
+    ran: list[int] = []
+    first = Reply("", [ToolCall("c1", "status", {})],
+                  {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                                                                       "function": {"name": "status",
+                                                                                    "arguments": "{}"}}]})
+    llm = ScriptedLLM(first, answer("done"))
+    def status(**kw: Any) -> str:
+        ran.append(1)
+        return "ok"
+
+    a = agent(tmp_path, llm, tools={"status": tool(SAFE, status)})
+    a.prefetch("check the status")
+    _wait_prefetch(a)
+    assert a.handle("Check the status.") == "done"
+    assert ran == [1] and llm.replies == []  # one tool run, then the scripted answer came from a real call
+
+
+def test_a_prefetch_made_before_the_history_changed_is_not_used(tmp_path):
+    llm = ScriptedLLM(answer("from the prefetch"), answer("fresh"))
+    a = agent(tmp_path, llm)
+    a.prefetch("open notepad")
+    _wait_prefetch(a)
+    a.messages.append({"role": "user", "content": "something said in between"})  # the history moved on
+    a.messages.append({"role": "assistant", "content": "ok"})
+    assert a.handle("open notepad") == "fresh"
+    assert {"event": "prefetch", "hit": False} in journal_events(tmp_path)
+
+
+def test_no_prefetch_starts_while_a_request_is_being_handled(tmp_path):
+    started: list[str] = []
+
+    class LLM:
+        def __init__(self):
+            self.replies = [Reply("", [ToolCall("c1", "status", {})],
+                                  {"role": "assistant", "content": "", "tool_calls": [
+                                      {"id": "c1", "type": "function",
+                                       "function": {"name": "status", "arguments": "{}"}}]}), answer("done")]
+
+        def chat(self, messages, tools):
+            started.append(str(messages[-1].get("content")))
+            return self.replies.pop(0)
+
+    holder: dict[str, Any] = {}
+
+    def status(**kw):
+        holder["agent"].prefetch("open notepad")  # mid-request, as a pause in the next utterance could be
+        return "ok"
+
+    a = agent(tmp_path, LLM(), tools={"status": tool(SAFE, status)})
+    holder["agent"] = a
+    assert a.handle("check the status") == "done"
+    assert a._prefetch is None and "open notepad" not in started  # nothing was started or kept

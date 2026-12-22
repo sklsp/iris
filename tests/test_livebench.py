@@ -161,3 +161,22 @@ def test_make_agent_is_the_voice_setup_with_context_and_no_watch(monkeypatch: py
     monkeypatch.setattr(iris.llm, "LMStudio", lambda: "llm")
     assert livebench.make_agent(tmp_path / "j.jsonl", lambda q: False) == "agent"
     assert made == {"watch": None, "context": True}
+
+
+def test_only_runs_the_named_tasks(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ran: list[str] = []
+
+    def run_task(task: dict[str, Any], journal: Path, runs: int) -> list[dict[str, Any]]:
+        ran.append(str(task["name"]))
+        return []
+
+    monkeypatch.setattr(livebench, "run_task", run_task)
+    import os
+
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # main pops IRIS_OVERLAY; the copy is thrown away after
+    monkeypatch.setattr(livebench, "scratch_env", lambda home: {})
+    assert livebench.main(["--only", "clock", "--only", "front_type", "--json"]) == 0
+    assert ran == ["clock", "front_type"]  # in task order, nothing else
+    with pytest.raises(SystemExit):
+        livebench.main(["--only", "no_such_task"])  # argparse refuses a name that is no task
+    capsys.readouterr()

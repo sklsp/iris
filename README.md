@@ -393,7 +393,8 @@ clicking it (`point_at`, or `point_on_screen` for apps without named controls); 
 What it cannot do: follow a video at several frames a second, or work through a canvas app at hundreds of actions a
 minute. Accuracy stays the local model's: the eval below is the check that none of this made Iris worse.
 `tools/bench.py` (no model) and `tools/livebench.py` (the real model on a Notepad it starts itself) measure it;
-docs/ARCHITECTURE.md lists every path.
+docs/ARCHITECTURE.md lists every path, and [docs/skydive.md](docs/skydive.md) tells how it was built and what the
+real desktop found that tests with fakes did not.
 
 ## How fast is Iris?
 

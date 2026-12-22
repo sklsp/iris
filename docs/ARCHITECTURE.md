@@ -81,6 +81,7 @@ sequenceDiagram
 | `iris/office.py` | office files for the user: Word .docx from a title and simple markdown, PowerPoint .pptx from slides, spreadsheet .xlsx from named worksheets of rows |
 | `iris/overlay.py` | the small voice-mode panel above the taskbar (what you said, what Iris answers, a cancel button); its own process speaking JSON over stdin/stdout so a crash never touches the voice loop; stdlib only |
 | `iris/packs.py` | optional voice packs offered on the Setup tab: whisper, wake word, GPU cuBLAS/cuDNN, Piper and VoxCPM2; nothing downloads until the user clicks, everything lands under ~/.iris |
+| `iris/pointer.py` | a click-through highlight drawn over one control of another window while Iris points at it (`point_at` in `tools.py`, which the operator registers by hand, launches it as its own process): borderless Tk canvas in a transparent colour with WS_EX_TRANSPARENT so every mouse click lands on the window underneath; stdlib only |
 | `iris/policy.py` | the escalation rules for the tools in one module apart from the tools themselves: safe/confirm/never plus argument-dependent escalations; imported by both `tools.py` and `agent.py` so they agree on one policy |
 | `iris/prompt_queue.py` | the prompt queue for the agent manager: prompts wait in a JSON file; Iris lists them and hands the next out only after the user says yes |
 | `iris/registry.py` | which tools are offered right now: core tools, plugins enabled in config.toml, approved skills; re-evaluated on every request so enabling a plugin needs no restart |

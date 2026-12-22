@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 from collections.abc import Callable
@@ -498,6 +499,24 @@ def click(window: str, control: str) -> str:
         # otherwise invoke already acted (a dialog closed, a COM timeout): clicking again would press it twice
     return (f"clicked {c.element_info.control_type} {c.window_text()!r}\nafter: "
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
+
+
+def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> str:
+    """Show a click-through marker around a control so the user can see where to click. It never clicks, types or moves
+    the mouse.
+
+    The marker is its own process (iris.pointer), started with Popen and never waited on, so this returns at once. Like
+    wait_for, the operator registers the tool by hand: it stays out of TOOLS."""
+    w = _window(window)
+    c = _control(w, control)
+    _named_in_full(control, c)
+    r = c.rectangle()
+    seconds = max(1.0, min(15.0, seconds))  # a marker up longer than this stops being a hint
+    subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
+                      str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return (f"showing {c.element_info.control_type} '{c.window_text()}' in '{w.window_text()}' "
+            f"for {seconds:g} s")
 
 
 def _escape_keys(text: str) -> str:

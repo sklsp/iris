@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from iris import config
+from iris import config, reflex
 from iris.overlay import Overlay, launch
 
 if TYPE_CHECKING:
@@ -43,6 +43,8 @@ FRAME = 1280  # 80 ms at 16 kHz, the frame size openWakeWord wants
 WAKE_THRESHOLD = config.number("IRIS_WAKE_THRESHOLD", "wake_threshold", 0.5)
 # Stop recording after this much continuous silence (IRIS_SILENCE). 1.2 s cut people off when they paused to think.
 SILENCE_SECONDS = config.number("IRIS_SILENCE", "silence", 1.8)
+# At a pause this long (seconds), _record checks the words so far for a fixed command and can stop recording early.
+EARLY_SECONDS = 0.5
 SPEECH_TIMEOUT = 60.0  # the longest one answer may take to say before Iris carries on without it
 FOLLOW_UP_SECONDS = 8.0  # after an answer, a question that starts this soon needs no wake word (IRIS_FOLLOW_UP)
 VAD_THRESHOLD = float(os.environ.get("IRIS_VAD_THRESHOLD", 0.01))  # RMS below this counts as silence
@@ -67,8 +69,10 @@ PIPER_DIR = Path(os.environ.get("IRIS_PIPER_DIR") or (Path.home() / ".iris" / "p
 
 def piper_voices() -> dict[str, str]:
     """The Piper voices from config.toml, read at call time so a change on the Settings tab needs no restart."""
-    return {"nl": config.setting("IRIS_PIPER_NL", "piper_nl", "nl_NL-ronnie-medium"),
-            "en": config.setting("IRIS_PIPER_EN", "piper_en", "en_US-joe-medium")}
+    return {
+        "nl": config.setting("IRIS_PIPER_NL", "piper_nl", "nl_NL-ronnie-medium"),
+        "en": config.setting("IRIS_PIPER_EN", "piper_en", "en_US-joe-medium"),
+    }
 
 
 # The default voices for each language; config.toml (piper_nl / piper_en) can point to any other voice
@@ -99,8 +103,11 @@ def _strip_wake(text: str) -> str:
     return _WAKE_PHRASE.sub("", text).strip()
 
 
-_YES = re.compile(r"\b(yes|yeah|yep|sure|do it|go ahead|ja|jazeker|doe maar|ga je gang|prima|oké|oke|okay|"
-                  r"genau|klar|mach das|oui|d'accord|vas-y|allez-y|sí|si|claro|vale|adelante|hazlo)\b", re.I)
+_YES = re.compile(
+    r"\b(yes|yeah|yep|sure|do it|go ahead|ja|jazeker|doe maar|ga je gang|prima|oké|oke|okay|"
+    r"genau|klar|mach das|oui|d'accord|vas-y|allez-y|sí|si|claro|vale|adelante|hazlo)\b",
+    re.I,
+)
 # Any no-word wins over a yes-word, so a mixed or unclear answer is a "no".
 _NO = re.compile(r"\b(no|nee|niet|stop|cancel|nein|nicht|non|pas|annuler|abbrechen|cancelar)\b", re.I)
 
@@ -122,6 +129,11 @@ class SilenceDetector:
         self.threshold = VAD_THRESHOLD if threshold is None else float(threshold)
         self._silent_run = 0
         self._voiced_seen = False
+
+    @property
+    def silent_seconds(self) -> float:
+        """The current continuous silence run in seconds; 0.0 before any speech, however long the mic was quiet."""
+        return self._silent_run / self.sr if self._voiced_seen else 0.0
 
     def feed(self, frame: np.ndarray) -> bool:
         """Feed one frame of audio; True once some speech has been followed by the full silence run."""
@@ -212,8 +224,9 @@ def _cuda_available() -> bool:
         return False
 
 
-def _whisper_model(name: str | None, device: str | None, gpu_default: str = "large-v3-turbo",
-                   cpu_default: str = "small") -> Any:
+def _whisper_model(
+    name: str | None, device: str | None, gpu_default: str = "large-v3-turbo", cpu_default: str = "small"
+) -> Any:
     """A faster-whisper model: on the GPU (float16, IRIS_WHISPER_GPU picks which) when CUDA works, else int8 on the
     CPU. An explicit name or device wins."""
     from faster_whisper import WhisperModel
@@ -237,8 +250,13 @@ class NameWake:
 
     NAME = re.compile(r"\b(iris|irıs|iriss)\b", re.I)
 
-    def __init__(self, transcribe: Callable[[np.ndarray], str] | None = None, threshold: float | None = None,
-                 max_seconds: float = 3.0, silence_seconds: float = 0.4):
+    def __init__(
+        self,
+        transcribe: Callable[[np.ndarray], str] | None = None,
+        threshold: float | None = None,
+        max_seconds: float = 3.0,
+        silence_seconds: float = 0.4,
+    ):
         self.transcribe = transcribe or self._tiny
         self._whisper: Any = None
         self.threshold = VAD_THRESHOLD if threshold is None else float(threshold)
@@ -276,7 +294,6 @@ class NameWake:
         return bool(self.NAME.search(self.transcribe(audio)))
 
     def _tiny(self, audio: np.ndarray) -> str:
-
         if self._whisper is None:
             size = os.environ.get("IRIS_WAKE_WHISPER", "tiny")
             self._whisper = _whisper_model(size, WHISPER_DEVICE, gpu_default=size, cpu_default=size)
@@ -285,7 +302,7 @@ class NameWake:
 
 
 def make_wake(name: str | None = None, vad_threshold: float | None = None) -> WakeWord | NameWake:
-    """"iris" or "hey_iris" wakes on the name through Whisper; anything else is an openWakeWord model."""
+    """ "iris" or "hey_iris" wakes on the name through Whisper; anything else is an openWakeWord model."""
     name = name or config.setting("IRIS_WAKEWORD", "wakeword", "hey_jarvis")
     return NameWake(threshold=vad_threshold) if name.lower() in ("iris", "hey_iris") else WakeWord(name)
 
@@ -294,7 +311,6 @@ class Voice:
     """Push-to-talk mode: press Enter to stop recording."""
 
     def __init__(self) -> None:
-
         self.model = _whisper_model(WHISPER_MODEL, WHISPER_DEVICE)
 
     def listen(self, prompt: str = "Listening... press Enter when done.") -> str:
@@ -340,10 +356,16 @@ class VoiceSession:
     the agent is thinking or talking (speak() returns True when that happens). The overlay's cancel button calls
     cancel(): it stops the speech, sets `cancelled` (the agent checks it between steps) and ends the request."""
 
-    def __init__(self, whisper_model: str | None = None, wake_word: str | None = None,
-                 vad_threshold: float | None = None, silence_seconds: float = SILENCE_SECONDS,
-                 max_record_seconds: float = 30, speaker: Speaker | None = None,
-                 clock: Callable[[], float] = time.perf_counter):
+    def __init__(
+        self,
+        whisper_model: str | None = None,
+        wake_word: str | None = None,
+        vad_threshold: float | None = None,
+        silence_seconds: float = SILENCE_SECONDS,
+        max_record_seconds: float = 30,
+        speaker: Speaker | None = None,
+        clock: Callable[[], float] = time.perf_counter,
+    ):
         self.whisper_name = whisper_model or WHISPER_MODEL
         self.wake = make_wake(wake_word, vad_threshold)
         self.vad_threshold = vad_threshold
@@ -384,8 +406,10 @@ class VoiceSession:
             self._stream.__enter__()
         except Exception as exc:  # PortAudioError and friends: one line, not a traceback
             self._stream = None
-            raise SystemExit(f"No microphone could be opened ({exc}). Plug one in, or pick the default input "
-                             "device in Windows Sound settings, then start voice mode again.") from exc
+            raise SystemExit(
+                f"No microphone could be opened ({exc}). Plug one in, or pick the default input "
+                "device in Windows Sound settings, then start voice mode again."
+            ) from exc
         self.overlay = launch()
         self.overlay.on_cancel = self.cancel
         return self
@@ -411,8 +435,10 @@ class VoiceSession:
             except queue.Empty:
                 waited += 0.25
                 if waited >= self.MIC_SILENT_SECONDS:
-                    raise SystemExit("The microphone stopped sending sound (unplugged, or taken by another app). "
-                                     "Plug it back in, then start voice mode again.") from None
+                    raise SystemExit(
+                        "The microphone stopped sending sound (unplugged, or taken by another app). "
+                        "Plug it back in, then start voice mode again."
+                    ) from None
 
     def _drain(self) -> None:
         while True:
@@ -534,7 +560,9 @@ class VoiceSession:
         return self._record([])
 
     def _record(self, chunks: list[np.ndarray]) -> str:
-        """Record until 1.2 s of silence follows speech (or a hard cap), then transcribe without the wake phrase."""
+        """Record until 1.2 s of silence follows speech (or a hard cap), then transcribe without the wake phrase. A
+        fixed command is recognised at its first pause of EARLY_SECONDS and runs straight away; anything else keeps
+        recording to that full silence."""
         import numpy as np
 
         # once someone talks, half the speech threshold still counts as talking: soft words keep the recording going
@@ -543,6 +571,7 @@ class VoiceSession:
         for frame in chunks:
             det.feed(frame)
         t0 = time.time()
+        tried_at_pause = False  # at most one early transcription per pause; talking again re-arms it
         while True:
             frame = self._frame()  # every 80 ms, so a cancel ends the recording at once
             if self.cancelled.is_set():
@@ -550,11 +579,25 @@ class VoiceSession:
             chunks.append(frame)
             if det.feed(frame):
                 break
+            silent = det.silent_seconds
+            if silent < EARLY_SECONDS:
+                tried_at_pause = False  # talking again: this is no pause, so a later one may try once more
+            elif not tried_at_pause:
+                tried_at_pause = True  # transcribe this pause once and check it against the fixed phrases
+                text = _strip_wake(self._transcribe(np.concatenate(chunks)))
+                if self.cancelled.is_set():  # cancelled while Whisper was busy with this pause
+                    return ""
+                if reflex.match(text, reflex.foreground_title) is not None:
+                    return self._finish(text)  # a fixed command: run it now instead of waiting for the full silence
             if time.time() - t0 > self.max_record_seconds:
                 break
         text = _strip_wake(self._transcribe(np.concatenate(chunks)))
         if self.cancelled.is_set():  # cancelled while Whisper was busy
             return ""
+        return self._finish(text)
+
+    def _finish(self, text: str) -> str:
+        """The end both recording paths share, the early reflex pause and the normal silence alike."""
         print(f"You: {text or '(nothing heard)'}")  # so the user sees what Iris understood
         self.overlay.send("heard", text)
         if not text:
@@ -660,9 +703,15 @@ class PiperProcess:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}  # UTF-8 stdin in every locale
         if runtime.is_dir():
             env["PYTHONPATH"] = str(runtime) + os.pathsep + os.environ.get("PYTHONPATH", "")
-        self.proc = subprocess.Popen([sys.executable, "-m", "piper", "-m", str(model), "-d", str(self.dir)],
-                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     text=True, encoding="utf-8", env=env)
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "piper", "-m", str(model), "-d", str(self.dir)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
 
     def close(self) -> None:
         """Stop Piper and remove its temp folder."""
@@ -708,8 +757,9 @@ class VoxProcess:
 
     FAILED = 0xFFFFFFFF
 
-    def __init__(self, python: Path | None = None, voice: Path | None = None, startup: float = 300,
-                 worker: Path | None = None):
+    def __init__(
+        self, python: Path | None = None, voice: Path | None = None, startup: float = 300, worker: Path | None = None
+    ):
         python = python or VOXCPM_PYTHON
         if not python.exists():
             raise FileNotFoundError(f"no VoxCPM Python at {python}; see Speech in the README to install it")
@@ -719,8 +769,13 @@ class VoxProcess:
         env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "TQDM_DISABLE": "1", "CUDA_VISIBLE_DEVICES": gpu}
         worker = worker or Path(__file__).with_name("voxcpm_worker.py")
         with (VOXCPM_DIR / "worker.log").open("ab") as log:  # the child keeps its own handle
-            self.proc = subprocess.Popen([str(python), str(worker), str(voice or VOXCPM_DIR / "voice.wav")],
-                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env)
+            self.proc = subprocess.Popen(
+                [str(python), str(worker), str(voice or VOXCPM_DIR / "voice.wav")],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=log,
+                env=env,
+            )
         self.rate = 0
         self.startup = startup  # loading and compiling the model takes 30 s to a few minutes the first time
         self.ready = threading.Event()
@@ -796,8 +851,14 @@ def _lead_needed(expected: float, speed: float, margin: float = VOXCPM_MARGIN) -
     return expected * (1 - speed) * margin
 
 
-def _play_stream(chunks: Iterable[np.ndarray], rate: int, expected: float, stop_event: threading.Event | None,
-                 slack: float = 3.0, on_start: Callable[[], None] | None = None) -> bool:
+def _play_stream(
+    chunks: Iterable[np.ndarray],
+    rate: int,
+    expected: float,
+    stop_event: threading.Event | None,
+    slack: float = 3.0,
+    on_start: Callable[[], None] | None = None,
+) -> bool:
     """Play streamed float32 audio of about `expected` seconds once enough is made that the rest arrives in time (see
     _lead_needed). If it still runs dry, it pauses until REBUFFER_SECONDS are ready instead of stuttering. Like
     _play_wav it stops for a wake word and never hangs on a stalled sound device. on_start fires when the output
@@ -819,8 +880,8 @@ def _play_stream(chunks: Iterable[np.ndarray], rate: int, expected: float, stop_
             outdata[:, 0] = 0
             return
         take, left = left[:frames], left[frames:]
-        outdata[:len(take), 0] = take
-        outdata[len(take):, 0] = 0
+        outdata[: len(take), 0] = take
+        outdata[len(take) :, 0] = 0
         if len(take) < frames and not finished.is_set():
             waiting = True  # ran dry mid-answer: wait for a real piece rather than play crumbs
 
@@ -963,8 +1024,10 @@ class Speaker:
         if lang not in self._piper:
             model = PIPER_DIR / f"{PIPER_VOICES[lang]}.onnx"
             if not model.exists():
-                raise FileNotFoundError(f"missing {model.name}; get it with: python -m piper.download_voices "
-                                        f"{PIPER_VOICES[lang]} --data-dir {PIPER_DIR}")
+                raise FileNotFoundError(
+                    f"missing {model.name}; get it with: python -m piper.download_voices "
+                    f"{PIPER_VOICES[lang]} --data-dir {PIPER_DIR}"
+                )
             self._piper[lang] = PiperProcess(model)
         return self._piper[lang]
 
@@ -989,8 +1052,9 @@ class Speaker:
         if not vox.ready.is_set():  # still loading (a minute or more): Piper says this one rather than keep you waiting
             return self._speak_piper(text, stop_event)
         try:
-            ok = _play_stream(vox.stream(text), vox.rate, len(text) / CHARS_PER_SECOND, stop_event,
-                              on_start=self._sounding)
+            ok = _play_stream(
+                vox.stream(text), vox.rate, len(text) / CHARS_PER_SECOND, stop_event, on_start=self._sounding
+            )
             if ok:
                 self._note_success("voxcpm")  # a fully spoken answer resets VoxCPM's failure streak
             return ok
@@ -1052,8 +1116,9 @@ class Speaker:
             return self._speak_sapi(text)
 
 
-def _play_wav(path: Path, stop_event: threading.Event | None, slack: float = 3.0,
-              on_start: Callable[[], None] | None = None) -> bool:
+def _play_wav(
+    path: Path, stop_event: threading.Event | None, slack: float = 3.0, on_start: Callable[[], None] | None = None
+) -> bool:
     """Play a 16-bit mono WAV in the background and wait for it, stopping when a wake word sets stop_event. Playback
     never blocks Iris: if the sound device stalls (another app holding it), it is cut off `slack` seconds after the
     audio should have ended. The file is removed after. on_start fires right before playback starts."""

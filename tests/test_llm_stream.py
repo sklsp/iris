@@ -112,7 +112,7 @@ def test_chat_until_sends_the_streamed_body_and_joins_three_text_pieces(model_se
         "messages": [{"role": "user", "content": "hi"}],
         "tools": [],
         "temperature": 0.3,
-        "max_tokens": 8192,
+        "max_tokens": 8192, "reasoning_effort": "none",
         "stream": True,
     }]
 

@@ -136,7 +136,7 @@ def test_chat_sends_full_body_and_parses_plain_text_reply(monkeypatch):
         "messages": [{"role": "user", "content": "hi"}],
         "tools": [],
         "temperature": 0.3,
-        "max_tokens": 8192,
+        "max_tokens": 8192, "reasoning_effort": "none",
     }
     assert seen["timeout"] == 5
 

@@ -2,7 +2,7 @@
 
 How the eval measures how well the model behind Iris picks tools, with dry-run tools so nothing on the PC is touched. Everything below comes from [iris/eval.py](iris/eval.py) and [eval/tasks.toml](eval/tasks.toml).
 
-After a change in [iris/llm.py](iris/llm.py), run `python tools/livecheck.py` against your real model server before trusting an eval result: it checks the tool call, streamed reply and cancel that Iris leans on, which no fake can prove.
+After a change in [iris/llm.py](iris/llm.py), run `python tools/livecheck.py` against your real model server before trusting an eval result: it checks the tool call, streamed reply and cancel that Iris leans on, which no fake can prove. `python tools/locatebench.py` measures how often and how fast that model finds a spot on three drawn screens, and whether it invents one for something that is not there.
 
 ## Task format
 

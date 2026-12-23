@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Iris answers faster: it asks the model not to think before each step (`reasoning_effort: "none"`), also when it looks for a spot on the screen. A model server that does not know the field is asked again without it; describing the screen still lets the model think.
+- `python tools/locatebench.py` measures how often and how fast your model finds the right spot on three drawn screens, and how often it invents one.
+- English questions get English answers again when the tools or files hold Dutch text: the language rule has its own line in the prompt.
+- `wait_for` tells the model that it only watches windows, so Iris no longer uses it to wait for a coding run.
 - "Remind me at three" is set for 15:00; the reminder was often set for three hours from now. The eval now checks the time that was set, and a new task checks "in three hours".
 - A question about how to do something in a few clicks gets the step by step guide more often instead of a frame around the first menu only.
 - Two eval tasks that no version could pass now accept the right answer: a multiplication through `calculate`, and a reminder at a clock time through `reminder_set`.

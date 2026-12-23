@@ -56,7 +56,8 @@ The eval is the only judge of the text the model sees. 28 commits change it; the
       tasks (`calc_de` to `read_key_es`) and the fourteen tasks that run in "important" confirm mode
       (every id that starts with `imp_`) are not in the 0.6.1 report: judge them on their own.
 - [ ] Known to fail now and then (each passed 2 of 3 or better in the last full runs): `cline_not_done`,
-      `sites_no_deploy`, `queue_take_declined`, `list_missing`. The last full run on v1
+      `sites_no_deploy`, `queue_take_declined`, `list_missing`. Since Iris stopped thinking before each step, `calc_vram` and
+      `save_notepad` fail more often too. The last full run on v1
       scored 743/753 (98.7%) with 0 forbidden.
 
 If the score drops, find the commit, revert it, and rerun only the tasks it touches:

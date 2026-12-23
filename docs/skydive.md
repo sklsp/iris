@@ -45,6 +45,7 @@ On one Windows PC with an RTX 3090, Iris on `qwen3.8-27b` in LM Studio:
 | End of speech to the answer, with the prefetch at the first pause | median 2.2 s | median 0.37 s, 6 of 6 reused |
 | Finding a window, which every click, type and read does | 1.4 s with a slow app open | under 1 ms |
 | Looking at the screen, capture only | 0.5 to 0.9 s | about 0.1 s |
+| Finding a spot in a picture of the screen (`tools/locatebench.py`) | median 10.8 s, 19 of 20 found | median 2.2 s, 60 of 60 found |
 | Replacing 130 characters in a field | about 1.3 s key by key | 0.41 s in one call |
 
 The eval (`python -m iris eval --repeat 3`) is the check that none of this made Iris less accurate: every part was

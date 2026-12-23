@@ -1,7 +1,8 @@
-"""Tests for tools/bench.py: the screenshot, reflex and prefetch measurements it makes."""
+"""Tests for tools/bench.py: the screenshot, reflex, prefetch and cancel measurements it makes."""
 
 import json
 import os
+import threading
 
 from iris import desktop
 from tools import bench
@@ -19,6 +20,24 @@ class _FakeTime:
 
     def sleep(self, seconds):
         self.slept.append(seconds)
+
+
+def _fake_timer_class(delays):
+    """A threading.Timer stand-in for the cancel_speed tests: records each delay and fires immediately on start(),
+    so no real thread runs here and the fake clock's ticks stay in order."""
+
+    class FakeTimer:
+        def __init__(self, seconds, fn):
+            delays.append(seconds)
+            self.fn = fn
+
+        def start(self):
+            self.fn()  # fire inline: cancel_now marks its tick, then sets -- exactly the real Timer's order
+
+        def cancel(self):
+            pass  # the fake timer is never still armed when chat finishes
+
+    return FakeTimer
 
 
 def test_screen_capture_reports_the_median_of_five_captures(tmp_path, monkeypatch):
@@ -85,3 +104,36 @@ def test_prefetch_saving_reports_both_medians_with_the_hit_smaller(tmp_path, mon
     # The fake model thinks once per chat call: ten in prefetch threads, ten more when no prefetch is there to reuse;
     # a hit never pays for a second thought of its own, and each of the ten hits takes one head start.
     assert t.slept.count(bench.THINK_S) == 20 and t.slept.count(bench.HEAD_START_S) == 10
+
+
+def test_cancel_speed_reports_the_median_from_setting_cancel_to_return(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # cancel_speed() points every Iris file into scratch
+    delays: list[float] = []
+    monkeypatch.setattr(threading, "Timer", _fake_timer_class(delays))
+    # Ten runs of 500, 100, 300, 200, 400, 150, 350, 250, 100 and 300 ms from mark to return; the median is 275.
+    durations = [0.5, 0.1, 0.3, 0.2, 0.4, 0.15, 0.35, 0.25, 0.1, 0.3]
+    pairs = []
+    for i, d in enumerate(durations):  # each run: the mark tick from cancel_now, then the return tick
+        pairs += [float(i), float(i) + d]
+    monkeypatch.setattr(bench, "time", _FakeTime(iter(pairs)))
+
+    out = bench.cancel_speed(tmp_path)
+    assert set(out) == {"cancel_to_return_median_ms"}  # exactly the number the JSON reports
+    assert out == {"cancel_to_return_median_ms": 275.0}
+
+
+def test_cancel_speed_cancels_each_call_and_never_answers(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    delays: list[float] = []
+    monkeypatch.setattr(threading, "Timer", _fake_timer_class(delays))
+    t = _FakeTime(iter([0.0, 0.25] * 10))  # ten runs of 250 ms from cancel to return
+    monkeypatch.setattr(bench, "time", t)
+
+    out = bench.cancel_speed(tmp_path)
+
+    assert out == {"cancel_to_return_median_ms": 250.0}
+    assert delays == [bench.CANCEL_AT_S] * 10       # every run armed its cancel CANCEL_AT_S into the call
+    assert t.slept.count(bench.THINK_S) == 10       # and the fake model still started thinking ten times
+    lines = (tmp_path / ".iris" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line)["event"] for line in lines]
+    assert events.count("cancelled") == 10 and "answer" not in events  # each run ended cancelled, never answered

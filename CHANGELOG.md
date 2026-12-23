@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- "Herinner me om drie uur" is set for 15:00; Iris used to set it for three hours from now.
 - Iris answers faster: it asks the model not to think before each step (`reasoning_effort: "none"`), also when it looks for a spot on the screen. A model server that does not know the field is asked again without it; describing the screen still lets the model think.
 - `python tools/locatebench.py` measures how often and how fast your model finds the right spot on three drawn screens, and how often it invents one.
 - Iris tells the model which language a request is in when it is sure, so an English question over Dutch files or reminders gets an English answer.

@@ -149,3 +149,18 @@ def test_the_request_names_its_language_when_sure(tmp_path, request_, line):
     agent, llm = make(tmp_path, lambda: "", context=False)
     agent.handle(request_)
     assert last_user(llm) == request_ + (f"\n(this request is in {line})" if line else "")
+
+
+@pytest.mark.parametrize("request_, phrase", [
+    ("Herinner me om drie uur aan de tandarts.", "om drie uur"),
+    ("Om 3 uur bellen", "Om 3 uur"),
+    ("Zet om één uur een timer", "om één uur"),
+    ("Herinner me over drie uur aan de tandarts.", None),
+    ("Zeg om het uur hoe laat het is", None),        # every hour
+    ("Herinner me om de drie uur aan water", None),  # every three hours
+])
+def test_a_dutch_clock_hour_is_spelled_out(tmp_path, request_, phrase):
+    agent, llm = make(tmp_path, lambda: "", context=False)
+    agent.handle(request_)
+    line = f'("{phrase}" is a time on the clock, not a number of hours from now)'
+    assert (line in last_user(llm)) if phrase else ("clock" not in last_user(llm))

@@ -247,6 +247,16 @@ def _language_line(request: str) -> str:
     return f"\n(this request is in {_NAMES[best]})"
 
 
+# "om drie uur" (at three); "om het uur" and "om de drie uur" (every hour, every three hours) are something else
+_AT_HOUR = re.compile(r"\bom (?:\d{1,2}|e+n|één|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf) uur\b", re.I)
+
+
+def _clock_line(request: str) -> str:
+    """The model read "om drie uur" as three hours from now and set the reminder too late; this line settles it."""
+    m = _AT_HOUR.search(request)
+    return f'\n("{m[0]}" is a time on the clock, not a number of hours from now)' if m else ""
+
+
 def _sorry(key: str, request: str) -> str:
     return _SORRY[key][LANGS.index(_lang(request))]
 
@@ -318,8 +328,9 @@ class Agent:
         return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", title)[:120]
 
     def _user_content(self, text: str, front: str) -> str:
-        """The request as the model reads it: the words, its language, and the window in front when there is one."""
-        return text + _language_line(text) + (f"\n(window in front: {front})" if front else "")
+        """The request as the model reads it: the words, its language, a clock time spelled out, and the
+        window in front when there is one."""
+        return text + _language_line(text) + _clock_line(text) + (f"\n(window in front: {front})" if front else "")
 
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.

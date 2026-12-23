@@ -1305,20 +1305,17 @@ TOOLS = {t.name: t for t in [
          {"title": S}, ["title"], SAFE, focus_window),
     Tool("wait_for", "Wait until a window whose title contains `window` is open and, when `text` is given, shows that"
                      " text (case-insensitive); seconds 0.5 to 30, default 10. Use it when the user asks you to wait"
-                     " until something is there, instead of checking again and again. It only watches windows: it"
-                     " cannot wait for a coding run, a download or another job. Read only.",
+                     " until something is there, instead of checking again and again. Read only.",
          {"window": S, "text": S, "seconds": {"type": "number"}}, ["window"], SAFE, wait_for),
     Tool("point_at", "Show where a control is: draw a frame around the control named `control` in the window whose"
                      " title contains `window` for a few seconds, with an optional short label. Use it when the user"
-                     " asks where one thing is; for how to do something in 2 or more clicks use guide. It never clicks"
-                     " or types.",
+                     " asks where something is or how to do it themselves; it never clicks or types.",
          {"window": S, "control": S, "label": S, "seconds": {"type": "number"}}, ["window", "control"], SAFE,
          point_at),
     Tool("guide", "Teach the user a few clicks in one window: mark the first step's control with a short label, wait"
                   " until the user did it, then mark the next. Use it when the user asks how to do something that"
                   " takes 2 to 8 clicks and wants to do it themselves; it never clicks. Controls as read_window lists"
-                  " them, and for a menu that is still closed the item's usual name; seconds is the wait per step (5 to"
-                  " 120, default 30).",
+                  " them; seconds is the wait per step (5 to 120, default 30).",
          {"window": S, "steps": {"type": "array", "items": {"type": "object", "properties": {"control": S, "label": S},
                                                             "required": ["control"]}},
           "seconds": {"type": "number"}}, ["window", "steps"], SAFE, guide),
@@ -1557,8 +1554,7 @@ TOOLS = {t.name: t for t in [
     Tool("reminder_set",
          "Set a reminder that survives a restart; Iris says `text` out loud at `when`, which is 'HH:MM' (today, or"
          " tomorrow when already past) or 'YYYY-MM-DD HH:MM'. Use it when the user asks to be reminded of something"
-         " at a time. 'At three' or 'om drie uur' is the clock time 15:00, not three hours from now; only 'in three"
-         " hours' or 'over drie uur' counts from now.",
+         " at a time.",
          {"when": S, "text": S}, ["when", "text"], SAFE, reminder_set),
     Tool("reminder_list",
          "The user's pending reminders with their times and ids; use it when they ask what reminders are set or"

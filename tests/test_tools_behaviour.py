@@ -581,6 +581,34 @@ def test_wait_for_caps_the_read_at_1500_characters(monkeypatch):
     assert out == "found Big\n" + "x" * 1500
 
 
+def test_wait_for_ends_on_a_cancel_and_sleeps_no_more(monkeypatch):
+    # the window never shows: only the cancel check can end this wait, and it must do so before any further sleep
+    clock = _WaitClock()
+    polls: list[int] = []
+
+    def fake_windows():  # counts polls; nothing ever matches "notepad"
+        polls.append(len(polls) + 1)
+        return [FakeWindow("Chrome")]
+
+    def cancelled_after_two_polls():  # False while the first two polls run, True from the third on
+        return len(polls) > 2
+
+    sleeps: list[float] = []
+
+    def nap(seconds):
+        sleeps.append(float(seconds))
+        clock.nap(seconds)
+
+    monkeypatch.setattr(tools, "_windows", fake_windows)
+    monkeypatch.setattr(tools, "cancelled", cancelled_after_two_polls)
+
+    out = tools.wait_for("notepad", seconds=30, sleep=nap, clock=clock.now)
+
+    assert out == "error: cancelled by the user"
+    assert polls == [1, 2, 3]  # three polls ran; the third one saw the cancel
+    assert sleeps == [0.25, 0.25]  # and it slept only between them: no sleep after the cancel was seen
+
+
 # --- _settled / _changes (actions report what changed) --------------------------
 def test_settled_stops_when_two_reads_match():
     answers = ["a", "b", "b"]

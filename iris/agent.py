@@ -151,19 +151,44 @@ def _prefetch_key(text: str) -> str:
     return re.sub(r"[\s.?!]", "", text.casefold())
 
 
-Prefetch = tuple[str, int, threading.Thread, dict[str, Any]]  # (key, history length, thread, result holder)
+class Call:
+    """One model call in its own daemon thread, so a cancel never has to wait for the model.
+
+    chat_until streams, so stop() ends it at its next line and closes the connection; that is what makes LM Studio
+    stop generating. An llm with only chat (most test fakes) runs to its end with nobody waiting for it."""
+
+    def __init__(self, llm: Any, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]):
+        self.stopped = threading.Event()
+        self._reply: Reply | None = None
+        self._exc: Exception | None = None
+        messages = list(messages)  # a copy: the turn may end, and its history change, while the thread still runs
+
+        def run() -> None:
+            try:
+                self._reply = (llm.chat_until(messages, schemas, self.stopped.is_set) if hasattr(llm, "chat_until")
+                               else llm.chat(messages, schemas))
+            except Exception as exc:  # raised again in wait(), where a plain chat call would have raised it
+                self._exc = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def wait(self, cancel: threading.Event) -> Reply | None:
+        """The reply, or the call's own error; None as soon as `cancel` is set, which also stops the call."""
+        while self.thread.is_alive():
+            if cancel.is_set():
+                self.stop()
+                return None
+            self.thread.join(0.05)
+        if self._exc is not None:
+            raise self._exc
+        return self._reply
 
 
-def _await_prefetch(entry: Prefetch) -> Reply:
-    """The reply a prefetch thread already computed; its error is raised here where the chat call would have raised it.
-
-    The join ends like a normal model call because the prefetch used LM Studio's own timeout."""
-    _, _, thread, holder = entry
-    thread.join()  # counted as this step's model time by the caller's clock, so the timing line stays honest
-    if "exc" in holder:
-        raise holder["exc"]  # _handle's except treats it exactly like an error from self.llm.chat
-    reply: Reply = holder["reply"]
-    return reply
+Prefetch = tuple[str, int, Call]  # (request key, history length, the call)
 
 
 # What Iris says when the model can not answer, per language: en, nl, de, fr, es.
@@ -281,7 +306,9 @@ class Agent:
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.
 
-        This changes no history and answers nothing yet; a later or different request simply drops the result."""
+        This changes no history and answers nothing yet; a later or different request simply drops the result. The call
+        goes through chat_until with this prefetch's stop flag when the llm has it (plain chat otherwise), so dropping
+        the prefetch ends its streamed call instead of leaving it generating on the server."""
         if not text.strip() or self._busy or reflex.match(text, self.foreground) is not None:
             return  # empty, a request already runs, or a fixed phrase: there is no model question to ask here
         tools = self._tools() if callable(self._tools) else self.tools  # refreshed like _handle refreshes them
@@ -290,22 +317,10 @@ class Agent:
         user = {"role": "user", "content": self._user_content(text, front)}
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)},
                                           *self.messages[1:], user]
-        holder: dict[str, Any] = {}
-
-        def run() -> None:
-            try:
-                holder["reply"] = self.llm.chat(messages, schemas)
-            except Exception as exc:  # stored and re-raised where a chat call would raise it; never lost in the thread
-                holder["exc"] = exc
-
-        # ponytail: a miss leaves this call running on the server; on a model loaded with one parallel slot the real
-        # call waits behind it. LM Studio loads qwen3.8-27b with 4 slots, so it costs GPU time, not latency. If misses
-        # turn out common in `iris timings`, close the stale request when _handle drops it.
-        thread = threading.Thread(target=run, daemon=True)
-        # a second prefetch replaces the first: its result is simply never used again
+        if self._prefetch is not None:
+            self._prefetch[2].stop()  # this one replaces it
         # the window in front is part of the key: a switch between the pause and the end of speech is a miss
-        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), thread, holder)
-        thread.start()
+        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), Call(self.llm, messages, schemas))
 
     def handle(self, request: str) -> str:
         """Run a request through model and tools until it is answered, refused or cancelled; returns what Iris says."""
@@ -379,6 +394,8 @@ class Agent:
                 self.messages.append({"role": "assistant", "content": answer or f"(done: {name})"})
                 # logged like every other request's end, so one entry per request marks it answered without a model call
                 self.journal.log(event="answer", text=answer)
+                if pf is not None:
+                    pf[2].stop()  # a reflex answers without the model
                 self._trim()
                 return answer
             # the tool failed in its own words: fall through to the model loop so it can make sense of that
@@ -388,6 +405,8 @@ class Agent:
             # the history must be unchanged (plus this request's own user message), or the prefetched reply is stale;
             # a miss logs it too, so the journal shows how often the guess was wrong rather than only when right
             self.journal.log(event="prefetch", hit=use_pf)
+            if not use_pf:
+                pf[2].stop()  # a miss: end its call instead of leaving it running on the server
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
         retried = False  # a refused request drops the older turns once and tries again before giving up
         for _ in range(MAX_STEPS):
@@ -399,9 +418,9 @@ class Agent:
             try:
                 if first_step and pf is not None:
                     self._prefetched = True  # this request's answer was computed before the request became final
-                    reply = _await_prefetch(pf)  # waits like a chat call, and re-raises its error where chat would
+                    reply = pf[2].wait(self.cancel)
                 else:
-                    reply = self.llm.chat(self.messages, schemas)
+                    reply = Call(self.llm, self.messages, schemas).wait(self.cancel)
             except _llm_errors() as exc:
                 self._llm_ms += self.clock() - t0  # a failed call still cost model time
                 # LM Studio is down or full: end this turn only and keep the voice loop alive
@@ -423,8 +442,8 @@ class Agent:
                 if refused:  # it answered, and refused (context too long), with nothing left to drop
                     return _sorry("refused", request)
                 return _sorry("down", request)
-            self._llm_ms += self.clock() - t0
-            if self.cancel.is_set():  # cancelled while the model was thinking: its reply is dropped
+            self._llm_ms += self.clock() - t0  # a cancelled step counted too: time was spent before it stopped
+            if reply is None or self.cancel.is_set():  # cancelled while the model was thinking: its reply is dropped
                 return self._cancelled()
             self.messages.append(reply.raw)
             if not reply.calls:

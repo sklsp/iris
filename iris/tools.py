@@ -768,6 +768,8 @@ def wait_for(window: str, text: str = "", seconds: float = 10, *, sleep: Callabl
             title, read = hit
             # the read is capped at 1500 characters so one wait stays readable for the model
             return f"found {title}" + (f"\n{read[:1500]}" if text else "")
+        if cancelled():  # like guide: the user's cancel button ends this wait instead of it running out its seconds
+            return "error: cancelled by the user"
         elapsed = clock() - start
         if elapsed >= seconds:
             shown = f"{text} " if text else ""  # without a text there is nothing to name after "show"

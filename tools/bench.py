@@ -1,8 +1,8 @@
 """Measure Iris without a model: how fast it starts, what one agent turn costs besides the model, how fast the
-dashboard answers, how long a screenshot takes, how big the prompt is, how fast a reflex answers and what a
-prefetched request saves. Every run uses a scratch ~/.iris, so it never touches yours.
+dashboard answers, how long a screenshot takes, how big the prompt is, how fast a reflex answers, what a prefetched
+request saves and how fast a cancel lands. Every run uses a scratch ~/.iris, so it never touches yours.
 
-    python tools/bench.py            the seven measurements, as text
+    python tools/bench.py            the eight measurements, as text
     python tools/bench.py --json     the same as JSON, to compare two runs
 
 1. cold start of `python -m iris --help` and `python -m iris doctor` (median of 5 runs) and the 15 slowest imports
@@ -17,7 +17,9 @@ prefetched request saves. Every run uses a scratch ~/.iris, so it never touches 
 6. a reflex: "pauze" answered by a dry media_key with no model call at all -- the median of 200 calls after
    20 warm-up ones;
 7. a prefetched request: handle() called HEAD_START_S into the fake model's THINK_S-second thought about the same
-   text, what Agent.prefetch buys, versus none -- the median of 10 runs each.
+   text, what Agent.prefetch buys, versus none -- the median of 10 runs each;
+8. a cancel: from setting agent.cancel, CANCEL_AT_S into the fake model's THINK_S-second call via a
+   threading.Timer, to handle() returning -- how fast Cancel actually stops Iris; the median of 10 runs.
 
 The numbers depend on the machine; compare runs made on the same one.
 """
@@ -32,6 +34,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -41,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TODAY = "Sunday 01 November 2026"  # the eval's fixed date, so the prompt is the same on every run
 THINK_S = 0.40        # seconds the bench's fake model spends thinking over one call in prefetch_saving
 HEAD_START_S = 0.25   # how much of that thought has passed before handle() takes it over, in seconds
+CANCEL_AT_S = 0.05    # how far into the call cancel_speed sets agent.cancel, so a run never waits out the sleep
 
 
 def scratch_env(home: Path) -> dict[str, str]:
@@ -245,6 +249,46 @@ def prefetch_saving(home: Path, runs: int = 10) -> dict[str, float]:
             "direct_median_ms": round(statistics.median(direct_times), 2)}
 
 
+def cancel_speed(home: Path, runs: int = 10) -> dict[str, float]:
+    """Milliseconds from setting agent.cancel to handle() returning "", median over `runs` runs.
+
+    The fake model thinks THINK_S s per call; a threading.Timer sets the cancel CANCEL_AT_S into that thought and
+    notes the moment on this file's clock, so what is measured is how fast Agent ends a request whose model call was
+    already running -- the number behind Iris's Cancel button feeling instant."""
+    for key, value in scratch_env(home).items():
+        os.environ[key] = value
+
+    from iris.agent import Agent, Journal
+    from iris.llm import LMStudio, Reply
+
+    marks: list[float] = []  # when each cancel was set, read on this file's clock from the Timer's own thread
+    returns: list[float] = []  # when handle() returned for that run
+
+    class FakeModel:
+        """One call per request that thinks THINK_S s and gets cancelled CANCEL_AT_S into that thought."""
+
+        def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
+            timer = threading.Timer(CANCEL_AT_S, cancel_now)  # fires on its own thread, like the overlay's Cancel
+            timer.start()
+            try:
+                time.sleep(THINK_S)  # through bench.time, so a test that fakes the clock makes this instant too
+            finally:
+                timer.cancel()  # never leave one armed past its thought
+            return Reply("Sure.", [], {"role": "assistant", "content": "Sure."})
+
+    def cancel_now() -> None:  # runs on the Timer's thread: note when, then set -- in that order, so t0 is not late
+        marks.append(time.perf_counter())
+        agent.cancel.set()
+
+    agent = Agent(cast(LMStudio, FakeModel()), lambda q: True, Journal(home / ".iris" / "journal.jsonl"), today=TODAY)
+    for i in range(runs):
+        text = f"tell me something new, request {i}"  # no reflex answers these; checked with iris.reflex.match
+        agent.handle(text)
+        returns.append(time.perf_counter())
+    gaps_ms = [(b - a) * 1000 for a, b in zip(marks, returns, strict=True)]  # one per run: cancel set to return
+    return {"cancel_to_return_median_ms": round(statistics.median(gaps_ms), 2)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="print the numbers as JSON")
@@ -263,6 +307,7 @@ def main() -> int:
             "prompt": prompt_size(home),
             "reflex": reflex(home),
             "prefetch": prefetch_saving(home),
+            "cancel": cancel_speed(home),
         }
     if a.json:
         print(json.dumps(result, indent=1))
@@ -291,6 +336,9 @@ def main() -> int:
     pf = result["prefetch"]
     print(f"\nPrefetched request with a fake model that thinks {THINK_S:g} s: median {pf['direct_median_ms']} ms "
           f"without prefetch, {pf['prefetched_median_ms']} ms when handle() runs {HEAD_START_S:g} s into the thought")
+    cv = result["cancel"]
+    print(f"\nCancel with a fake model that thinks {THINK_S:g} s: median {cv['cancel_to_return_median_ms']} ms from "
+          f"setting agent.cancel, {CANCEL_AT_S:g} s into the call, to handle() returning")
     return 0
 
 

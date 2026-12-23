@@ -94,6 +94,7 @@ def test_main_makes_a_click_through_marker_that_closes_itself():
     assert pointer.main(["iris.pointer", "100", "100", "200", "50", "4", "Search"], tk, u) == 0
     root, canvas = tk.Tk.return_value, tk.Canvas.return_value
     root.overrideredirect.assert_called_once_with(True)  # borderless: nothing to click on the window itself
+    root.title.assert_called_once_with("Iris pointer")  # Iris's own window list skips this title
     assert mock.call("-topmost", True) in root.attributes.call_args_list
     assert mock.call("-transparentcolor", "#010203") in root.attributes.call_args_list
     root.geometry.assert_called_once_with("216x98+92+92")  # frame plus its label below: 92,92 to 308,190

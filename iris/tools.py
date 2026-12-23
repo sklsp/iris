@@ -361,17 +361,97 @@ def journal_today(today: str = "") -> str:
 
 
 # --- windows (UI Automation) --------------------------------------------------
-def _desktop() -> Any:
-    from pywinauto import Desktop
+def _title(hwnd: int, user32: Any) -> str:
+    """A window's title, read live through user32 (cheap): a title can change while Iris works (Notepad's '*')."""
+    import ctypes
 
-    return Desktop(backend="uia")
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _is_tooltip(hwnd: int, user32: Any) -> bool:
+    """A tooltip is a visible top-level window whose title is its hint; hovering a button must not list a window."""
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32)
+    user32.GetClassNameW(hwnd, buf, 32)
+    return buf.value == "tooltips_class32"
+
+
+def _top_level(user32: Any = None, dwmapi: Any = None) -> list[int]:
+    """Every visible top-level window that is no tooltip and not cloaked (as a suspended Store app's window is),
+    in z-order, through EnumWindows. Listing them through UI Automation asked every window for its properties: 1.3 s
+    on a PC with one slow app (a game window), for every click or read; this takes about a millisecond."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = user32 or ctypes.windll.user32
+    dwmapi = dwmapi or ctypes.windll.dwmapi
+    found: list[int] = []
+
+    def visit(hwnd: int, _: int) -> bool:
+        if user32.IsWindowVisible(hwnd) and not _is_tooltip(hwnd, user32):
+            cloaked = ctypes.c_int(0)  # stays 0 (shown) when DWMWA_CLOAKED can not be read, as without DWM
+            dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
+            if not cloaked.value:
+                found.append(int(hwnd))
+        return True
+
+    functype = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)  # CFUNCTYPE off Windows, for the tests
+    callback = functype(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit)  # kept alive until EnumWindows returns
+    user32.EnumWindows(callback, 0)
+    return found
+
+
+class _TopWindow:
+    """One top-level window: its title comes from user32 at once, the UI Automation wrapper (what reads, clicks and
+    types) is made only when something else is asked of it, so finding a window by title costs no UIA call."""
+
+    def __init__(self, hwnd: int, user32: Any = None, wrap: Callable[[int], Any] | None = None) -> None:
+        import ctypes
+
+        self.handle = hwnd
+        self._user32 = user32 or ctypes.windll.user32
+        self._wrap = wrap or _uia_wrapper
+        self._uia: Any = None
+
+    def window_text(self) -> str:
+        return _title(self.handle, self._user32)
+
+    def __getattr__(self, name: str) -> Any:
+        if self._uia is None:
+            self._uia = self._wrap(self.handle)
+        return getattr(self._uia, name)
+
+
+def _uia_wrapper(hwnd: int) -> Any:
+    """The same UIAWrapper pywinauto's Desktop(backend="uia").windows() would give for this window."""
+    from pywinauto.controls.uiawrapper import UIAWrapper
+    from pywinauto.uia_element_info import UIAElementInfo
+
+    return UIAWrapper(UIAElementInfo(hwnd))
+
+
+class _Desktop:
+    """What _windows asks: windows(), here from EnumWindows instead of a walk of the UI Automation tree."""
+
+    def windows(self) -> list[_TopWindow]:
+        return [_TopWindow(hwnd) for hwnd in _top_level()]
+
+
+def _desktop() -> Any:
+    return _Desktop()
 
 
 def _windows() -> list[Any]:
-    """The open top-level windows, without Iris's own overlay: it is no window to read, click or type into."""
+    """The open top-level windows, without Iris's own overlay and marker: they are no windows to read, click or type
+    into, and a marker that guide just showed must not look like the user's step (a new window)."""
     from iris.overlay import TITLE
+    from iris.pointer import TITLE as POINTER
 
-    return [w for w in _desktop().windows() if w.window_text() != TITLE]
+    return [w for w in _desktop().windows() if w.window_text() not in (TITLE, POINTER)]
 
 
 def list_windows() -> str:
@@ -506,6 +586,15 @@ def click(window: str, control: str) -> str:
             + _changes(before, _settled(window), titles_before, [w.window_text() for w in _windows()]))
 
 
+def _marker(c: Any, seconds: float, label: str) -> Any:
+    """Start the click-through marker (iris.pointer, its own process) around control c; the Popen comes back so a
+    caller that knows the step is done can end its own marker early."""
+    r = c.rectangle()
+    return subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
+                             str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> str:
     """Show a click-through marker around a control so the user can see where to click. It never clicks, types or moves
     the mouse.
@@ -514,13 +603,70 @@ def point_at(window: str, control: str, label: str = "", seconds: float = 4) -> 
     w = _window(window)
     c = _control(w, control)
     _named_in_full(control, c)
-    r = c.rectangle()
     seconds = max(1.0, min(15.0, seconds))  # a marker up longer than this stops being a hint
-    subprocess.Popen([sys.executable, "-m", "iris.pointer", str(int(r.left)), str(int(r.top)),
-                      str(int(r.width())), str(int(r.height())), f"{seconds:g}", label],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _marker(c, seconds, label)
     return (f"showing {c.element_info.control_type} '{c.window_text()}' in '{w.window_text()}' "
             f"for {seconds:g} s")
+
+
+cancelled: Callable[[], bool] = bool  # bool() is False; the agent sets its cancel flag here, for tools that wait long
+
+
+def _screen_state(window: str) -> tuple[list[str], frozenset[int]]:
+    """What guide watches for a step being done: the window's read (empty once it is gone) and which windows are open.
+    Windows count by handle, not by title or order: another app's changing title or an Alt-Tab is not the step, and
+    neither is the tooltip that shows when the user hovers over the marked control.
+    ponytail: any other change in the window counts, a ticking status bar too; match on the control if that misfires."""
+    try:
+        read = read_window(window).splitlines()
+    except LookupError:
+        read = []
+    return ([line for line in read if not line.startswith("ToolTip:")],
+            frozenset(w.handle for w in _windows() if w.window_text().strip()))
+
+
+def _moved_on(window: str, before: tuple[list[str], frozenset[int]]) -> bool:
+    """Whether the screen differs from before; a read that fails while a menu or dialog closes is asked again."""
+    try:
+        return _screen_state(window) != before
+    except Exception:
+        return False
+
+
+def guide(window: str, steps: list[Any], seconds: float = 30, *, sleep: Callable[[float], object] = time.sleep,
+          clock: Callable[[], float] = time.monotonic) -> str:
+    """Teach the user a few clicks: mark each step's control in turn and wait until the user did it (the window or the
+    window list changes), then mark the next. It never clicks, types or moves the mouse itself; a step the user does
+    not take within `seconds` ends the guide there.
+
+    steps is a list of {"control": name, "label": short hint}, 1 to 8 of them; seconds per step is clamped 5 to 120."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        return "error: give 1 to 8 steps, each {\"control\": name, \"label\": short hint}"
+    if not all(isinstance(s, dict) and isinstance(s.get("control"), str) and s["control"].strip() for s in steps):
+        return "error: every step needs a control name, as read_window lists it"
+    seconds = max(5.0, min(120.0, seconds))
+    done: list[str] = []
+    for n, step in enumerate(steps, 1):
+        try:
+            c = _control(_window(window), step["control"])
+            _named_in_full(step["control"], c)
+        except LookupError as exc:  # the window or the next control is not there (yet): say how far the guide got
+            return "\n".join([*done, f"step {n}: {exc}"])
+        name = c.window_text()  # now: the control may be gone once the step is done
+        before = _screen_state(window)
+        marker = _marker(c, seconds, str(step.get("label") or f"{n}/{len(steps)}"))
+        start = clock()
+        try:
+            while not _moved_on(window, before):
+                if cancelled():
+                    return "\n".join([*done, f"step {n} '{name}': cancelled by the user"])
+                if clock() - start >= seconds:
+                    return "\n".join([*done, f"step {n} '{name}': not done within {seconds:g} s; stopped"])
+                sleep(0.25)
+        finally:
+            marker.terminate()  # this step's own marker, by its own handle: the next one replaces it
+        done.append(f"step {n} '{name}': done")
+    return "\n".join(done)
 
 
 def _escape_keys(text: str) -> str:
@@ -1164,6 +1310,13 @@ TOOLS = {t.name: t for t in [
                      " asks where something is or how to do it themselves; it never clicks or types.",
          {"window": S, "control": S, "label": S, "seconds": {"type": "number"}}, ["window", "control"], SAFE,
          point_at),
+    Tool("guide", "Teach the user a few clicks in one window: mark the first step's control with a short label, wait"
+                  " until the user did it, then mark the next. Use it when the user asks how to do something that"
+                  " takes 2 to 8 clicks and wants to do it themselves; it never clicks. Controls as read_window lists"
+                  " them; seconds is the wait per step (5 to 120, default 30).",
+         {"window": S, "steps": {"type": "array", "items": {"type": "object", "properties": {"control": S, "label": S},
+                                                            "required": ["control"]}},
+          "seconds": {"type": "number"}}, ["window", "steps"], SAFE, guide),
     Tool("scroll", "Scroll up or down inside a desktop app's window (mouse wheel at its center). For a web page in"
                    " Brave, Chrome or Edge, use browser_scroll instead.",
          {"window": S, "direction": {"type": "string", "enum": ["up", "down"]},

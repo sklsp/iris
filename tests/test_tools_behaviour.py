@@ -12,7 +12,6 @@ import ctypes
 import json
 import os
 import subprocess
-import sys
 import time
 import types
 from pathlib import Path
@@ -220,25 +219,23 @@ class FakeDesktop:
 
 
 def _install_desktop(monkeypatch, desktop):
-    seen = {}
+    """The desktop whose windows() _windows lists (the real one asks EnumWindows; see test_tools_desktop.py)."""
+    seen: dict[str, int] = {}
 
-    mod = types.ModuleType("pywinauto")
-
-    def Desktop(backend=None):
-        seen["backend"] = backend
+    def fake_desktop():
+        seen["asked"] = seen.get("asked", 0) + 1
         return desktop
 
-    monkeypatch.setattr(mod, "Desktop", Desktop, raising=False)
-    monkeypatch.setitem(sys.modules, "pywinauto", mod)
+    monkeypatch.setattr(tools, "_desktop", fake_desktop)
     return seen
 
 
-def test_list_windows_skips_blank_titles_and_uses_uia_backend(monkeypatch):
+def test_list_windows_skips_blank_titles(monkeypatch):
     seen = _install_desktop(monkeypatch, FakeDesktop(
         [FakeWindow("Notepad"), FakeWindow("   "), FakeWindow("Chrome - Docs")]))
 
     assert tools.list_windows() == "Notepad\nChrome - Docs"
-    assert seen["backend"] == "uia"
+    assert seen["asked"] == 1
 
 
 def test_list_windows_reports_when_nothing_is_open(monkeypatch):

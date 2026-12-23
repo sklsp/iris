@@ -329,7 +329,7 @@ def _main() -> None:
 
     from iris.takeover import Watch, cursor_pos, last_input_tick
 
-    agent = Agent(LMStudio(), confirm, Journal(Path(a.journal)), watch=Watch(cursor_pos, last_input_tick))
+    agent = Agent(LMStudio(), confirm, Journal(Path(a.journal)), watch=Watch(cursor_pos, last_input_tick), context=True)
     if session is not None:
         session.on_spoken = partial(log_tts, agent.journal)  # each answer's first-sound time goes to the journal
         session.on_pause = agent.prefetch  # a pause mid-sentence starts one model step before the request is final

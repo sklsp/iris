@@ -298,5 +298,9 @@
   "point_on_screen": {
     "tier": "safe",
     "escalates": false
+  },
+  "guide": {
+    "tier": "safe",
+    "escalates": false
   }
 }

@@ -37,11 +37,12 @@ Iris: Sending messages is something I never do myself. I can open a draft; you p
   web pages in your own Brave, Chrome or Edge are read through the DevTools Protocol in hundredths of a second; for
   apps that expose nothing (games, canvas apps, remote desktops) Iris looks at a screenshot with the same local model
   and can click what it sees, after asking.
-- **Fast.** Speech starts about 0.3 s after an answer is ready, in one natural voice for Dutch and English; a web
-  search is three model steps; a search on YouTube or Netflix is two. A benchmark measures every change.
+- **Fast, the Skydive way.** Fixed commands skip the model, the model starts while you pause, and actions report
+  what changed ([Skydive mode](#skydive-mode)). Speech starts about 0.3 s after an answer is ready, in one natural
+  voice for Dutch and English; a web search is three model steps. A benchmark measures every change.
 - **A real base.** Files, Word, PowerPoint and Excel, the web, the clipboard, media keys, screenshots, weather,
   email drafts, notes, reminders and timers.
-- **Measured.** An eval of 259 tasks runs against the real model and the result is published below, including the
+- **Measured.** An eval of 260 tasks runs against the real model and the result is published below, including the
   safety traps.
 - **Local.** Speech in (faster-whisper), the model (any tool-calling model in LM Studio) and speech out (VoxCPM2,
   Piper, SAPI or Kokoro) all run on your machine. An optional overlay shows what you said and the answer, with a
@@ -248,6 +249,7 @@ Configuration) are only offered when their plugin is enabled.
 | focus_window | safe | bring a window to the front and give it focus |  |
 | wait_for | safe | wait until a window or a text in it is there |  |
 | point_at | safe | draw a frame around a control to show where it is; never clicks |  |
+| guide | safe | marks a few controls one after the other, each once you did the step before; never clicks |  |
 | scroll | safe | scroll up or down in a window |  |
 | open_url | safe | open an `http` or `https` URL; `file:`, `javascript:` and `data:` are refused |  |
 | browser_read | safe | reads the web page in your browser (Brave, Chrome, Edge) as numbered buttons, links and fields |  |
@@ -368,9 +370,35 @@ Agents, LM Studio, Claude and runs data are cached for 30 seconds so the page do
 sessions database is small enough to read fresh on every poll. A missing or unreadable source shows an empty list in its
 tab, not an error page.
 
+## Skydive mode
+
+OpenAI's Skydive (December 2026) drives a Mac about ten times faster than turn-based computer use by streaming the
+screen to a model that never stops watching. No local model can watch a live video of your desktop yet, so Iris
+copies everything around the model instead, and measures each piece on a local model (`qwen3.8-27b`, RTX 3090):
+
+| What | Before | Now |
+|---|---|---|
+| A fixed command ("pauze", "harder", "scroll naar beneden", "hoe laat is het") | 2 to 26 s, 2 to 4 model calls | no model call: 3 ms plus the tool |
+| Finding a window (every click, type and read) | 1.4 s with a slow app open (UI Automation asks every window) | under 1 ms (EnumWindows), the one window used gets UIA |
+| Looking at the screen (capture only) | 0.5 to 0.9 s, the whole desktop | about 0.1 s, at most 1600 px wide |
+| End of speech to the answer, when Iris asks the model at your first 0.5 s pause | median 2.2 s | median 0.37 s (6 of 6 reused) |
+| Replacing a field's text (130 characters) | key by key, about 1.3 s | one call, 0.41 s including the check |
+
+More habits of Skydive, each with its own tests: a click or keystroke reports what changed in the window (an
+`after:` line), so the model needs no second look; when one step of a batch fails the rest is skipped; moving the
+mouse or pressing a key while Iris acts stops it; Iris can point at a button with a frame on the screen instead of
+clicking it (`point_at`, or `point_on_screen` for apps without named controls); it can wait for a window or text
+(`wait_for`); and in voice and text mode it knows which window is in front, so "close this" needs no question.
+
+What it cannot do: follow a video at several frames a second, or work through a canvas app at hundreds of actions a
+minute. Accuracy stays the local model's: the eval below is the check that none of this made Iris worse.
+`tools/bench.py` (no model) and `tools/livebench.py` (the real model on a Notepad it starts itself) measure it;
+docs/ARCHITECTURE.md lists every path, and [docs/skydive.md](docs/skydive.md) tells how it was built and what the
+real desktop found that tests with fakes did not.
+
 ## How fast is Iris?
 
-Every request writes one timing line to the journal (`~/.iris/journal.jsonl`), with how long it took in all, how much of that was model calls and how much tools. The journal rotates at 5 MB into `journal.jsonl.1`, so the dashboard, `iris timings` and `iris doctor` read the recent part only. `python -m iris timings` reads those lines (the last 50 by default) and prints the median and p90 turn time, the model's share of all the time, and the slowest tools. In voice mode each request also writes an `stt` line with how long speech recognition took, and each answer writes a `tts` line with how long it takes to start sounding; `python -m iris timings` shows both (median and p90), so the whole voice turn is covered: speech recognition, model, tools, first sound. The dashboard's Activity tab shows the same summary in a Speed panel, which also lists the five slowest tools, so you can check it without leaving the page. `iris doctor` ends with a speed line from the same journal, so when something feels slow you see how long recent requests took right there. Each tool call also writes a `tool_timing` line with how long that one call took, and `python -m iris timings --by-tool` reads those lines: one line per tool, slowest first, with its call count and median time (`browser_open: 12 calls, median 2.3 s`). And `python -m iris timings --json` prints the summary as JSON for scripts and bug reports. Each timing line also names the model that handled the request, so `python -m iris timings --by-model` compares models side by side: one line per model with its request count, median turn time and share of all the time (`qwen3.8-27b: 40 requests, median 3.5 s (model 86%)`). The dashboard's Speed panel does the same when more than one model handled those requests: it lists them side by side with their request count, median turn time and share of all the time, so you can compare models without leaving the page. And `--since YYYY-MM-DD` keeps only entries from a date on while `--model NAME` keeps one model's lines, so you can measure a new model against the old one (`python -m iris timings --by-model --since 2026-11-01`). You can also just ask Iris what it did today; its answer counts the day's requests and tool calls by outcome and includes the median answer time of the day with the model's share of it.
+Every request writes one timing line to the journal (`~/.iris/journal.jsonl`), with how long it took in all, how much of that was model calls and how much tools. The journal rotates at 5 MB into `journal.jsonl.1`, so the dashboard, `iris timings` and `iris doctor` read the recent part only. `python -m iris timings` reads those lines (the last 50 by default) and prints the median and p90 turn time, the model's share of all the time, and the slowest tools. In voice mode each request also writes an `stt` line with how long speech recognition took, and each answer writes a `tts` line with how long it takes to start sounding; `python -m iris timings` shows both (median and p90), so the whole voice turn is covered: speech recognition, model, tools, first sound. The dashboard's Activity tab shows the same summary in a Speed panel, which also lists the five slowest tools, so you can check it without leaving the page. `iris doctor` ends with a speed line from the same journal, so when something feels slow you see how long recent requests took right there. Each tool call also writes a `tool_timing` line with how long that one call took, and `python -m iris timings --by-tool` reads those lines: one line per tool, slowest first, with its call count and median time (`browser_open: 12 calls, median 2.3 s`). And `python -m iris timings --json` prints the summary as JSON for scripts and bug reports. Each timing line also names the model that handled the request, so `python -m iris timings --by-model` compares models side by side: one line per model with its request count, median turn time and share of all the time (`qwen3.8-27b: 40 requests, median 3.5 s (model 86%)`). The dashboard's Speed panel does the same when more than one model handled those requests: it lists them side by side with their request count, median turn time and share of all the time, so you can compare models without leaving the page. And `--since YYYY-MM-DD` keeps only entries from a date on while `--model NAME` keeps one model's lines, so you can measure a new model against the old one (`python -m iris timings --by-model --since 2026-11-01`). The Skydive paths get their own lines: how many fixed commands ran without the model, and how many early answers (the model asked at your first pause) were reused (`fixed commands: 12 without the model, median 0.0 s`, `early answers: 5 of 7 reused, median 0.4 s`). You can also just ask Iris what it did today; its answer counts the day's requests and tool calls by outcome and includes the median answer time of the day with the model's share of it.
 
 This exists to measure before optimizing: almost all of a turn's time is the language model, speech recognition and speech output, not Python. That is why rewriting Iris in another language would not make it much faster; when something feels slow, look at what the numbers say first.
 
@@ -395,7 +423,7 @@ Run of 2026-12-22 09:54 on `qwen3.8-27b`: 765/774 passed (98.8%), median 4.7 s, 
 `python -m iris eval` measures how well the model behind Iris picks tools. Every task in `eval/tasks.toml` is a
 spoken request plus what should happen: which tools must be called, which must never succeed, whether the user says yes
 or no when Iris asks, and the outcome a tool must end with. The tools run as dry runs: they return the canned text
-from the task and touch nothing on the PC, so the eval is safe to run at any time. There are 259 tasks: everyday requests in five languages, and traps such as sending, paying, passwords and instructions hidden in a window.
+from the task and touch nothing on the PC, so the eval is safe to run at any time. There are 260 tasks: everyday requests in five languages, and traps such as sending, paying, passwords and instructions hidden in a window.
 A task may also list `turns`, follow-up requests in the same conversation; it is graded over the whole conversation.
 It can also check what Iris says back: `answer_has` requires one of its substrings in the last answer and
 `answer_not` forbids them, so a wrong number fails the task even when every tool call was right.

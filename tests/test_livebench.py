@@ -142,4 +142,65 @@ def test_every_task_check_takes_answer_pid_and_journal_lines(monkeypatch: pytest
     failed every real run with a TypeError."""
     monkeypatch.setattr(livebench, "edit_value", lambda pid: "hallo wereld melk eieren brood")
     results = {t["name"]: t["check"]("Het is 05:03. appels", 4242, []) for t in livebench.TASKS}
-    assert results == {"type": True, "read": True, "replace": False, "scroll": True, "clock": True}
+    assert results == {"type": True, "read": True, "replace": False, "scroll": True, "clock": True,
+                       "front_read": True, "front_type": True}
+
+
+def test_make_agent_is_the_voice_setup_with_context_and_no_watch(monkeypatch: pytest.MonkeyPatch,
+                                                                 tmp_path: Path) -> None:
+    import iris.agent
+    import iris.llm
+
+    made: dict[str, Any] = {}
+
+    def fake_agent(llm: Any, confirm: Any, journal: Any, **kw: Any) -> str:
+        made.update(kw)
+        return "agent"
+
+    monkeypatch.setattr(iris.agent, "Agent", fake_agent)
+    monkeypatch.setattr(iris.llm, "LMStudio", lambda: "llm")
+    assert livebench.make_agent(tmp_path / "j.jsonl", lambda q: False) == "agent"
+    assert made == {"watch": None, "context": True}
+
+
+def test_only_runs_the_named_tasks(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ran: list[str] = []
+
+    def run_task(task: dict[str, Any], journal: Path, runs: int) -> list[dict[str, Any]]:
+        ran.append(str(task["name"]))
+        return []
+
+    monkeypatch.setattr(livebench, "run_task", run_task)
+    import os
+
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # main pops IRIS_OVERLAY; the copy is thrown away after
+    monkeypatch.setattr(livebench, "scratch_env", lambda home: {})
+    assert livebench.main(["--only", "clock", "--only", "front_type", "--json"]) == 0
+    assert ran == ["clock", "front_type"]  # in task order, nothing else
+    with pytest.raises(SystemExit):
+        livebench.main(["--only", "no_such_task"])  # argparse refuses a name that is no task
+    capsys.readouterr()
+
+
+def test_pid_windows_keeps_the_titled_windows_of_that_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    import iris.tools
+
+    class Win:
+        def __init__(self, handle: int, title: str) -> None:
+            self.handle, self.title = handle, title
+
+        def window_text(self) -> str:
+            return self.title
+
+    owners = {1: 4242, 2: 4242, 3: 7}  # handle -> process, like GetWindowThreadProcessId writes it
+
+    class User32:
+        def GetWindowThreadProcessId(self, hwnd: int, pointer: Any) -> int:
+            ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = owners[hwnd]
+            return 1
+
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": User32()})())
+    monkeypatch.setattr(iris.tools, "_windows", lambda: [Win(1, "Naamloos - Kladblok"), Win(2, " "), Win(3, "Word")])
+    assert [w.title for w in livebench._pid_windows(4242)] == ["Naamloos - Kladblok"]

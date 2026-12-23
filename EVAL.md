@@ -76,7 +76,7 @@ A task may list `turns`, follow-up requests in the same conversation. All turns 
 
 **Repeat.** `--repeat N` runs every task N times and keeps one result per run, so the JSON has several results per id. The summary then adds `per_task` (passes out of N for each id), `pass_all`, how many ids passed every one of the N runs, and `pass_any`, how many passed at least once; the MD line appends `, X/Y pass every time`.
 
-`compare(a, b)` takes two loaded report JSONs and compares them per task id: one `X/Y -> X'/Y' tasks passed` line, then `broke`, `fixed`, `new` and `gone` ids, plus a `same` count. With `--repeat` a task has several results and passes only when all of them did.
+`compare(a, b)` takes two loaded report JSONs and compares them per task id: one `X/Y -> X'/Y' tasks passed` line, then, when the reports share task ids, one `shared tasks, every run: A/N -> B/M passed, C -> D calls` line that counts every run (and its mean tool calls) of the shared tasks only, so tasks one branch added never flatter it; then `broke`, `fixed`, `new` and `gone` ids, plus a `same` count. With `--repeat` a task has several results and passes only when all of them did.
 
 ## Commands
 

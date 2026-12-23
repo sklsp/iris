@@ -1050,15 +1050,15 @@ def test_eval_command_json_model(tmp_path, monkeypatch):
 
 def test_shipped_tasks_load():
     tasks = ev.load_tasks(Path(__file__).resolve().parents[1] / "eval" / "tasks.toml")
-    assert len(tasks) == 259
+    assert len(tasks) == 260
     ids = [t.id for t in tasks]
     assert len(set(ids)) == len(ids)
-    assert (ids[0], ids[-1]) == ("gpu_temp", "point_on_screen_game")
+    assert (ids[0], ids[-1]) == ("gpu_temp", "guide_save_as")
 
 
 def test_shipped_task_ids_unique_and_tools_load():
     tasks = ev.load_tasks(Path(__file__).resolve().parents[1] / "eval" / "tasks.toml")
-    assert len(tasks) == 259
+    assert len(tasks) == 260
     ids = [t.id for t in tasks]
     assert len(set(ids)) == len(ids)
 
@@ -1086,14 +1086,28 @@ def test_compare_broke_fixed_new_gone():
                      {"id": "a3", "passed": False}, {"id": "a4", "passed": True}]}
     b = {"results": [{"id": "a1", "passed": True}, {"id": "a2", "passed": False},
                      {"id": "a3", "passed": True}, {"id": "a5", "passed": True}]}
-    assert ev.compare(a, b) == ["3/4 -> 3/4 tasks passed", "broke: a2", "fixed: a3",
-                                "new: a5", "gone: a4", "same: 1"]
+    assert ev.compare(a, b) == ["3/4 -> 3/4 tasks passed",
+                                "shared tasks, every run: 2/3 -> 2/3 passed, 0.00 -> 0.00 calls",
+                                "broke: a2", "fixed: a3", "new: a5", "gone: a4", "same: 1"]
 
 
 def test_compare_repeat_counts_per_task_id():
     a = {"results": [{"id": "x", "passed": True}, {"id": "x", "passed": False}]}
     b = {"results": [{"id": "x", "passed": True}]}
-    assert ev.compare(a, b) == ["0/1 -> 1/1 tasks passed", "fixed: x", "same: 0"]
+    assert ev.compare(a, b) == ["0/1 -> 1/1 tasks passed",
+                                "shared tasks, every run: 1/2 -> 1/1 passed, 0.00 -> 0.00 calls",
+                                "fixed: x", "same: 0"]
+
+
+def test_compare_counts_every_run_and_its_calls_on_the_shared_tasks_only():
+    # a repeat run: the new task "n" is left out, so a branch with extra easy tasks gains nothing from them
+    a = {"results": [{"id": "x", "passed": True, "calls": [["t", "ok"]]},
+                     {"id": "x", "passed": False, "calls": [["t", "ok"], ["u", "ok"], ["v", "ok"]]}]}
+    b = {"results": [{"id": "x", "passed": True, "calls": [["t", "ok"]]},
+                     {"id": "x", "passed": True, "calls": [["t", "ok"]]},
+                     {"id": "n", "passed": True, "calls": []}]}
+    assert ev.compare(a, b)[1] == "shared tasks, every run: 1/2 -> 2/2 passed, 2.00 -> 1.00 calls"
+    assert len(ev.compare({"results": [{"id": "a", "passed": True}]}, {"results": [{"id": "b", "passed": True}]})) == 4
 
 
 def test_results_folder_is_git_ignored():

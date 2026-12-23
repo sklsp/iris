@@ -32,6 +32,11 @@ You talk, Iris does it, on your own PC: no cloud, no cost per command.
 - 1.0: a stability promise (README, "Stability"), data from 0.4 on still reads, every tool error says what to do
   next, and eight everyday tasks and three safety traps per language in German, French and Spanish.
 
+- Skydive mode (December 2026): the parts of OpenAI's Skydive a local model can match. Fixed commands without the
+  model, in-process screen capture, actions that report what changed, batches that stop at a failure, take-over by
+  the user, the model asked at the first pause, pointing and waiting tools, and the window in front as context.
+  README section "Skydive mode" has the numbers.
+
 ## Next
 
 - A trained "hey iris" model with permissive training data, so waking on the name needs no Whisper pass.

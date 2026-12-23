@@ -644,3 +644,28 @@ def test_by_model_json_prints_the_objects(tmp_path, capsys):
         {"model": "slow-m", "requests": 2, "median_ms": 4000.0, "llm_share": 0.9},
         {"model": "fast-m", "requests": 1, "median_ms": 1000, "llm_share": 0.8},
     ]
+
+
+# --- the Skydive paths -------------------------------------------------------------
+def test_reflexes_and_reused_early_answers_get_their_own_lines(tmp_path, capsys):
+    reflex = {**e(3, tool="media_key", tool_ms=2), "llm_calls": 0, "tool_calls": 1}  # no model call at all
+    answered = {**e(400, llm=380), "llm_calls": 1, "tool_calls": 0}  # a model answer with no tool is no reflex
+    cancelled = {**e(5), "llm_calls": 0, "tool_calls": 0}  # cancelled before the model was asked: no reflex either
+    reused = {**e(370, llm=350), "llm_calls": 1, "tool_calls": 0, "prefetched": True}
+    path = write(tmp_path, [reflex, cancelled, answered, reused, {"event": "prefetch", "hit": True},
+                            {"event": "prefetch", "hit": False}, {"event": "prefetch", "hit": True}])
+    assert timings_main(["--journal", str(path)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "fixed commands: 1 without the model, median 0.0 s" in out
+    assert "early answers: 2 of 3 reused, median 0.4 s" in out
+
+
+def test_no_skydive_lines_without_reflexes_or_prefetches():
+    lines = format_summary(summarize([{**e(1000, llm=900), "llm_calls": 1, "tool_calls": 1}]))
+    assert not any(line.startswith(("fixed commands", "early answers")) for line in lines)
+
+
+def test_early_answers_that_were_never_reused_have_no_median():
+    summary = summarize([{**e(2000, llm=1900), "llm_calls": 1, "tool_calls": 0}], prefetch=[{"hit": False}])
+    assert summary["prefetch_hits"] == 0 and "prefetched_ms_median" not in summary
+    assert "early answers: 0 of 1 reused" in format_summary(summary)

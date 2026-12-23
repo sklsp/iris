@@ -40,9 +40,11 @@ def _p90(values: list[float]) -> float:
 
 
 def summarize(entries: list[dict[str, Any]], stt: list[dict[str, Any]] | None = None,
-              tts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+              tts: list[dict[str, Any]] | None = None,
+              prefetch: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Medians and p90s of request, model and tool time, the model's share of all time, the slowest tools - and, when
-    given, the speech-recognition times that preceded those requests and the first-sound times of their answers."""
+    given, the speech-recognition times that preceded those requests and the first-sound times of their answers, and
+    how often a prefetched first step (the `prefetch` journal lines) was reused."""
     result: dict[str, object]
     if not entries:
         result = {"count": 0}
@@ -65,10 +67,21 @@ def summarize(entries: list[dict[str, Any]], stt: list[dict[str, Any]] | None = 
             "llm_share": round(sum(e["llm_ms"] for e in entries) / total_ms, 2) if total_ms else 0.0,
             "slowest_tools": slowest,
         }
+        # the Skydive paths: a reflex runs its tool with no model call; a prefetched request reused its first step
+        reflexes = [e["ms"] for e in entries if e.get("llm_calls") == 0 and e.get("tool_calls", 0) > 0]
+        if reflexes:
+            result["reflex_count"] = len(reflexes)
+            result["reflex_ms_median"] = median(reflexes)
+        reused = [e["ms"] for e in entries if e.get("prefetched") is True]
+        if reused:
+            result["prefetched_ms_median"] = median(reused)
     if stt:  # the voice loop logs one of these before each request it hears
         result["stt_ms_median"] = median([e["ms"] for e in stt])
         result["stt_ms_p90"] = _p90([e["ms"] for e in stt])
         result["stt_count"] = len(stt)
+    if prefetch:  # one line per request that had a prefetch waiting, hit or miss
+        result["prefetch_hits"] = sum(1 for e in prefetch if e.get("hit") is True)
+        result["prefetch_tries"] = len(prefetch)
     if tts:  # the voice loop logs one of these when an answer's first sound starts
         result["tts_ms_median"] = median([e["ms"] for e in tts])
         result["tts_ms_p90"] = _p90([e["ms"] for e in tts])
@@ -99,6 +112,14 @@ def format_summary(summary: dict[str, Any]) -> list[str]:
             f"speech output: first sound median {summary['tts_ms_median'] / 1000:.1f} s, "
             f"p90 {summary['tts_ms_p90'] / 1000:.1f} s"
         )
+    if summary.get("reflex_count"):
+        lines.append(f"fixed commands: {summary['reflex_count']} without the model, "
+                     f"median {summary['reflex_ms_median'] / 1000:.1f} s")
+    if summary.get("prefetch_tries"):
+        reused = f"early answers: {summary['prefetch_hits']} of {summary['prefetch_tries']} reused"
+        if "prefetched_ms_median" in summary:
+            reused += f", median {summary['prefetched_ms_median'] / 1000:.1f} s"
+        lines.append(reused)
     if summary["slowest_tools"]:
         slow = ", ".join(f"{name} {ms / 1000:.1f} s" for name, ms in summary["slowest_tools"])
         lines.append("slowest tools: " + slow)
@@ -219,7 +240,9 @@ def timings_main(argv: list[str]) -> int:
         return 0
     stt = read_timings(a.journal, last=a.last, event="stt", since=a.since)  # the voice loop's speech-recognition times
     tts = read_timings(a.journal, last=a.last, event="tts", since=a.since)  # when each answer's first sound started
-    summary = summarize(read_timings(a.journal, last=a.last, since=a.since, model=a.model), stt=stt, tts=tts)
+    prefetch = read_timings(a.journal, last=a.last, event="prefetch", since=a.since)  # reused or not, per request
+    summary = summarize(read_timings(a.journal, last=a.last, since=a.since, model=a.model), stt=stt, tts=tts,
+                        prefetch=prefetch)
     if a.json:
         print(json.dumps(summary, indent=2, sort_keys=True))
     else:

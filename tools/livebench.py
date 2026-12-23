@@ -3,9 +3,11 @@
     python tools/livebench.py             # one line per task, medians over 3 runs each
     python tools/livebench.py --json      # the same summary as JSON
     python tools/livebench.py --repeat 5  # five runs per task
+    python tools/livebench.py --only front_read --only front_type   # just these tasks
 
-Five tasks in Dutch (type into Notepad, read what is in it, replace its text, scroll it down, and ask what time it
-is), each on a notepad.exe this bench starts itself: the run waits up to ten seconds for that pid's window through
+Seven tasks in Dutch (type into Notepad, read what is in it, replace its text, scroll it down, ask what time it is,
+and read or type in "this window", which only works because Iris knows the window in front), each on a
+notepad.exe this bench starts itself: the run waits up to ten seconds for that pid's window through
 pywinauto, builds the request with the window's real title, asks Iris through a real Agent (the model your
 IRIS_LLM_URL or config.toml names -- unlike tools/bench.py nothing here kills the LLM), reads the request's timing
 line out of one scratch journal under <scratch>/journal.jsonl, checks the result, and then ends that Notepad with
@@ -47,11 +49,25 @@ def scratch_env(home: Path) -> dict[str, str]:
     return env  # IRIS_OVERLAY is popped by main(): the overlay is a screen thing, this bench has no screen loop
 
 
+def _pid_windows(pid: int) -> list[Any]:
+    """That pid's titled top-level windows, found the way Iris finds windows (EnumWindows, not a UIA walk of every
+    window, which took 1.4 s a poll on a PC with a slow app open)."""
+    import ctypes
+
+    from iris.tools import _windows
+
+    out = []
+    for w in _windows():
+        owner = ctypes.c_ulong(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(w.handle, ctypes.byref(owner))
+        if owner.value == pid and (w.window_text() or "").strip():
+            out.append(w)
+    return out
+
+
 def edit_value(pid: int) -> str:
     """The text of the first Edit control in that pid's window ('' when there is none), read like iris/tools.py does."""
-    from pywinauto import Desktop
-
-    wins = [w for w in Desktop(backend="uia").windows(process=pid) if (w.window_text() or "").strip()]
+    wins = _pid_windows(pid)
     if not wins:
         return ""
     for c in wins[0].descendants():
@@ -65,11 +81,9 @@ def edit_value(pid: int) -> str:
 
 def wait_window(pid: int, timeout: float = 10.0) -> Any | None:
     """The first top-level window of that pid with a title (None after `timeout` seconds); polls every 0.25 s."""
-    from pywinauto import Desktop
-
     deadline = time.monotonic() + timeout
     while True:
-        wins = [w for w in Desktop(backend="uia").windows(process=pid) if (w.window_text() or "").strip()]
+        wins = _pid_windows(pid)
         if wins:
             return wins[0]
         if time.monotonic() >= deadline:
@@ -105,11 +119,12 @@ def confirm_for(title: str) -> Callable[[str], bool]:
 
 
 def make_agent(journal: Path, confirm: Callable[[str], bool]) -> Any:
-    """The real thing: the configured model, the real tools, no watch -- only this bench's confirm applies."""
+    """The real voice setup: the configured model, the real tools and the window-in-front context, but no watch
+    (the bench drives the screen itself); only this bench's confirm applies."""
     from iris.agent import Agent, Journal
     from iris.llm import LMStudio
 
-    return Agent(LMStudio(), confirm, Journal(journal), watch=None)
+    return Agent(LMStudio(), confirm, Journal(journal), watch=None, context=True)
 
 
 def _new_lines(journal: Path, offset: int) -> list[dict[str, Any]]:
@@ -150,6 +165,11 @@ TASKS: list[dict[str, Any]] = [
     {"name": "scroll", "text": "scroll naar beneden", "setup": "", "check": lambda answer, pid, new: _no_errors(new)},
     {"name": "clock", "text": "hoe laat is het", "setup": "",
      "check": lambda answer, _pid, _new: _has_time(answer)},
+    # "this window" tasks: only Iris's context line says which window is meant; run_task puts this Notepad in front
+    {"name": "front_read", "text": "Wat staat er in dit venster?", "setup": "lijstje: appels peren",
+     "check": lambda answer, _pid, _new: "appels" in (answer or "").lower()},
+    {"name": "front_type", "text": "Typ hier: hallo wereld", "setup": "",
+     "check": lambda answer, pid, _new: "hallo wereld" in edit_value(pid)},
 ]
 
 
@@ -212,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Iris on real tasks with the real model; each task gets its own Notepad.")
     ap.add_argument("--repeat", type=int, default=3, help="runs per task (default 3)")
     ap.add_argument("--json", action="store_true", help="print the summary as JSON")
+    names = [str(t["name"]) for t in TASKS]
+    ap.add_argument("--only", action="append", choices=names, metavar="TASK",
+                    help="run only this task (repeatable): " + ", ".join(names))
     args = ap.parse_args(argv)
 
     with tempfile.TemporaryDirectory(prefix="iris-livebench-") as tmp:
@@ -230,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
 
         rows: list[dict[str, Any]] = []
         for task in TASKS:
+            if args.only and task["name"] not in args.only:
+                continue
             rows.extend(run_task(task, journal, args.repeat))
 
     summary = summarize(rows)

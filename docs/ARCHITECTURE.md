@@ -144,7 +144,7 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is ten small paths, all covered by tests:
+The speed work is twelve small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Windows are found through EnumWindows (`_desktop` in `iris/tools.py`): visible, not cloaked, titles read live, and only the window a tool uses gets its UI Automation wrapper. Listing every window through UI Automation asked each one for its properties: 1.4 s per call on a PC with a slow app open, paid by every click, type and read.
@@ -156,6 +156,8 @@ The speed work is ten small paths, all covered by tests:
 - `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
 - The model can start its first step before the request is final: `Agent.prefetch` (`iris/agent.py`) runs one chat over the words said so far in a thread, and `handle` reuses that reply when the same words arrive over an untouched conversation; voice mode hands every mid-sentence pause to it through `VoiceSession.on_pause`, wired in `iris/__main__.py`.
 - In voice and text mode every request tells the model which window is in front (`Agent(context=True)` in `iris/__main__.py`): the words get one line `(window in front: <title>)`, so "close this" or "what does this say" needs no `list_windows`. Iris's own windows never count, and the eval and the bench run without it, so their fixtures never depend on what is open.
+- Model calls stream and can be stopped mid-thought: `LMStudio.chat_until` (`iris/llm.py`) reads the server-sent events line by line and checks a stop flag before every line; closing the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel. `Agent._model_call` (`iris/agent.py`) waits for it in 0.05 s steps and returns None on cancel: setting the agent's cancel (the overlay's Cancel button) ends any request at once instead of after the whole call, and the journal logs the request as `cancelled`.
+- A dropped prefetch stops generating instead of running on: when its reply will never be used (a miss, a reflex answer, a second prefetch or a cancel), `_drop_prefetch` (`iris/agent.py`) sets that streamed call's stop flag; setting it while no stream runs does nothing, which is what keeps a miss or a reflex answer from leaving the model still generating on the server.
 
 Four safe tools show and wait instead of acting: `guide` teaches a few clicks by marking one control at a time and waiting until the window changes (the user did that step; a tooltip, an Alt-Tab or another app's new title does not count) or the user cancels (`tools.cancelled`, the agent's cancel flag) before marking the next; `wait_for` waits until a window or some text is there, `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on, laid out on the whole virtual screen so a monitor left of the primary works too), and `point_on_screen` finds a target by the model's eyes like `click_on_screen` but only shows it with that same marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
 

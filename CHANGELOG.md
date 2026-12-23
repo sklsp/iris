@@ -46,6 +46,8 @@
 - Skydive: voice mode hands every mid-sentence pause to that prefetch through `VoiceSession.on_pause`, wired in `iris/__main__.py`; a reflex match still skips the model entirely.
 - Skydive: `point_on_screen` finds a target with the vision model like `click_on_screen` but only shows it with the click-through marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
 - Skydive: `tools/bench.py` measures one turn with and without a warm prefetch against its fake model, median of 10 runs each, and prints what the prefetched first step saves.
+- Skydive: streamed model calls (`LMStudio.chat_until` in `iris/llm.py`) that a cancel stops at once: while the model thinks the agent checks `agent.cancel` every 0.05 s, so setting it ends any request within a step instead of after the whole call; closing the stream is what makes LM Studio stop generating.
+- Skydive: `wait_for`, like guide, ends on the user's cancel too: it returns cancelled at once instead of running out its seconds (`iris/tools.py`).
 
 ## 1.0.0 (release date): steady, safer and measured
 

@@ -19,7 +19,7 @@ from iris.llm import LMStudio, Reply, ToolCall
 from iris.notes import find_notes
 from iris.overlay import TITLE as OVERLAY_TITLE
 from iris.registry import active_tools
-from iris.takeover import SCREEN_TOOLS, Watch
+from iris.takeover import SCREEN_TOOLS, USER_TOOLS, Watch
 from iris.tools import CONFIRM, NEVER, SAFE, Tool
 
 SYSTEM = """You are Iris, a voice assistant that operates {name}'s Windows PC through tools. Today is {today}.
@@ -481,6 +481,10 @@ class Agent:
                     if self.watch is not None and call.name in SCREEN_TOOLS:
                         # arm after every screen tool that ran; the next one checks against this spot and input tick
                         self.watch.arm()
+                    elif self.watch is not None and call.name in USER_TOOLS:
+                        # guide, wait_for and point_at expect the user's own mouse use: disarm so their movement does
+                        # not read as a take-over against the screen tool that armed the watch before it
+                        self.watch.disarm()
                 msg = {"role": "tool", "tool_call_id": call.id, "content": _wrap(result)}
                 if call.name.startswith("browser_"):
                     for old, text in pages:

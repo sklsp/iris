@@ -144,7 +144,7 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is twelve small paths, all covered by tests:
+The speed work is thirteen small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Windows are found through EnumWindows (`_desktop` in `iris/tools.py`): visible, not cloaked, titles read live, and only the window a tool uses gets its UI Automation wrapper. Listing every window through UI Automation asked each one for its properties: 1.4 s per call on a PC with a slow app open, paid by every click, type and read.
@@ -152,6 +152,7 @@ The speed work is twelve small paths, all covered by tests:
 - Window actions report what changed: click, type_text and press_keys read the window before acting and append an `after:` line with the diff over a settled re-read (`iris/tools.py`).
 - A batch stops at its first failed step, so later steps never act on a stale state (`iris/agent.py`).
 - Take-over detection ends a request when you grab the mouse or keyboard back mid-run (`iris/takeover.py`).
+- Your own mouse use during `guide`, `wait_for`, `point_at` and `point_on_screen` is not a take-over: those tools expect you on the mouse, so after one runs the watch disarms (`USER_TOOLS` in `iris/takeover.py`) and only Iris's own later screen calls can arm it again.
 - Voice recording ends early on a reflex match: once speech has been heard, a 0.5 s pause is transcribed once and, if it names an exact phrase, the turn starts at that point instead of waiting for longer silence (`iris/voice.py`).
 - `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
 - The model can start its first step before the request is final: `Agent.prefetch` (`iris/agent.py`) runs one chat over the words said so far in a thread, and `handle` reuses that reply when the same words arrive over an untouched conversation; voice mode hands every mid-sentence pause to it through `VoiceSession.on_pause`, wired in `iris/__main__.py`.

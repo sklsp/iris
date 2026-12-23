@@ -229,6 +229,24 @@ def _lang(text: str) -> str:
     return found if found in LANGS else "en"
 
 
+_NAMES = {"en": "English", "nl": "Dutch", "de": "German", "fr": "French", "es": "Spanish"}
+_NOT_WORDS = re.compile(r"\S*[/\\@]\S*|\S+\.\w{2,4}\b")  # paths, addresses and file names say nothing about it
+
+
+def _language_line(request: str) -> str:
+    """The line that tells the model which language a request is in, or "" when unsure. Without it a short English
+    request over Dutch data got a Dutch answer. One known word is enough here, because a request is short, unless
+    another language scores as well; "je" and "es" alone do not count, they are French and Spanish words too."""
+    from iris.eval import _WORDS  # local: iris.eval imports this module
+
+    words = re.findall(r"[a-zà-ÿñ']+", _NOT_WORDS.sub(" ", request).lower().replace("\u2019", "'"))
+    hits = {lang: {w for w in words if w in vocab} for lang, vocab in _WORDS.items()}
+    best, second = sorted(hits, key=lambda lang: -len(hits[lang]))[:2]
+    if len(hits[best]) == len(hits[second]) or hits[best] in ({"je"}, {"es"}):
+        return ""
+    return f"\n(this request is in {_NAMES[best]})"
+
+
 def _sorry(key: str, request: str) -> str:
     return _SORRY[key][LANGS.index(_lang(request))]
 
@@ -300,8 +318,8 @@ class Agent:
         return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", title)[:120]
 
     def _user_content(self, text: str, front: str) -> str:
-        """The request as the model reads it: the words, plus the window in front when there is one."""
-        return f"{text}\n(window in front: {front})" if front else text
+        """The request as the model reads it: the words, its language, and the window in front when there is one."""
+        return text + _language_line(text) + (f"\n(window in front: {front})" if front else "")
 
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.

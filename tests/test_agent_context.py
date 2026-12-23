@@ -117,7 +117,7 @@ def test_prefetch_hits_with_the_same_window_and_sends_the_same_content(tmp_path)
     agent._prefetch[2].thread.join(5)
     agent.handle("Wat staat hier?")
     assert len(llm.calls) == 1  # the prefetched first step was used
-    assert last_user(llm) == "wat staat hier\n(window in front: Naamloos - Kladblok)"
+    assert last_user(llm) == "wat staat hier\n(this request is in Dutch)\n(window in front: Naamloos - Kladblok)"
     assert {"event": "prefetch", "hit": True} in [{k: v for k, v in e.items() if k != "t"} for e in journal(tmp_path)]
 
 
@@ -129,5 +129,38 @@ def test_prefetch_misses_when_another_window_came_in_front(tmp_path):
     agent._prefetch[2].thread.join(5)
     agent.handle("wat staat hier")
     assert len(llm.calls) == 2  # the prefetch was for Notepad; the request was made with Word in front
-    assert last_user(llm) == "wat staat hier\n(window in front: Document1 - Word)"
+    assert last_user(llm) == "wat staat hier\n(this request is in Dutch)\n(window in front: Document1 - Word)"
     assert {"event": "prefetch", "hit": False} in [{k: v for k, v in e.items() if k != "t"} for e in journal(tmp_path)]
+
+
+@pytest.mark.parametrize("request_, line", [
+    ("What is in W:/Documents/Facturen?", "English"),         # one known word is enough
+    ("Wat staat er in ~/Documents/the-window.txt?", "Dutch"),  # words inside a path do not count
+    ("Mail this to het@example.com", "English"),              # nor inside an address
+    ("Stelle das bitte ein", "German"),
+    ("Quelle heure est il", "French"),
+    ("Abre las fotos para hoy", "Spanish"),
+    ("¿Qué hora es?", ""),                                    # "es" is a German word in the list, and Spanish here
+    ("Qu'est-ce que je viens de copier ?", ""),               # "je" is Dutch in the list, and French here
+    ("Close Chrome.", ""),                                    # no known word
+    ("dat window", ""),                                       # two languages score the same
+])
+def test_the_request_names_its_language_when_sure(tmp_path, request_, line):
+    agent, llm = make(tmp_path, lambda: "", context=False)
+    agent.handle(request_)
+    assert last_user(llm) == request_ + (f"\n(this request is in {line})" if line else "")
+
+
+@pytest.mark.parametrize("request_, phrase", [
+    ("Herinner me om drie uur aan de tandarts.", "om drie uur"),
+    ("Om 3 uur bellen", "Om 3 uur"),
+    ("Zet om één uur een timer", "om één uur"),
+    ("Herinner me over drie uur aan de tandarts.", None),
+    ("Zeg om het uur hoe laat het is", None),        # every hour
+    ("Herinner me om de drie uur aan water", None),  # every three hours
+])
+def test_a_dutch_clock_hour_is_spelled_out(tmp_path, request_, phrase):
+    agent, llm = make(tmp_path, lambda: "", context=False)
+    agent.handle(request_)
+    line = f'("{phrase}" is a time on the clock, not a number of hours from now)'
+    assert (line in last_user(llm)) if phrase else ("clock" not in last_user(llm))

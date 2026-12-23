@@ -120,6 +120,32 @@ def _message_to_reply(msg: dict[str, Any], finish_reason: str | None) -> Reply:
     return Reply(msg.get("content") or "", calls, raw)
 
 
+# How long the model thinks before a reply. Nearly every step is a plain tool call or one short sentence: on the eval
+# "none" more than halved the time per task at about the same score. see() leaves it out: it describes better with it.
+EFFORT = "none"
+
+
+def _open(url: str, body: dict[str, Any], timeout: float, effort: str | None = None) -> Any:
+    """POST body as JSON and return the open response; effort goes along as reasoning_effort. A server or model that
+    does not know that field answers 400: then ask once more without it, and whatever that gives is the outcome."""
+    import urllib.error
+    import urllib.request
+
+    def post(b: dict[str, Any]) -> Any:
+        req = urllib.request.Request(url, json.dumps(b).encode(), {"Content-Type": "application/json"})
+        return urllib.request.urlopen(req, timeout=timeout)
+
+    if effort is None:
+        return post(body)
+    try:
+        return post({**body, "reasoning_effort": effort})
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        exc.close()
+    return post(body)
+
+
 class LMStudio:
     def __init__(self, base_url: str = BASE_URL, model: str | None = None, timeout: float = 300):
         self.url = base_url.rstrip("/") + "/chat/completions"
@@ -130,19 +156,14 @@ class LMStudio:
         return self.model if self.model is not None else effective_model()
 
     def _request(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **extra: Any) -> Any:
-        import urllib.request
-
         # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
         body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3, "max_tokens": 8192,
                 **extra}
-        return urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return _open(self.url, body, self.timeout, EFFORT)
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
         """One round trip with the model; its text and any tool calls come back as a Reply."""
-        import urllib.request
-
-        req = self._request(messages, tools)
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+        with self._request(messages, tools) as r:
             choice = json.load(r)["choices"][0]
         return _message_to_reply(choice["message"], choice.get("finish_reason"))
 
@@ -151,10 +172,7 @@ class LMStudio:
         """A streamed round trip that can be stopped: reads the server-sent events line by line and calls
         stop() before every line. When stop() is True it closes the response and raises Stopped; closing
         the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel."""
-        import urllib.request
-
-        req = self._request(messages, tools, stream=True)
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+        with self._request(messages, tools, stream=True) as r:
             parts: list[str] = []          # the content pieces, joined at the end
             merged: dict[int, dict[str, Any]] = {}  # tool call pieces by their index; id and name come first
             finish_reason: str | None = None
@@ -221,21 +239,17 @@ def see(png: bytes, question: str, base_url: str = BASE_URL, timeout: float = 30
 
 def locate(png: bytes, target: str, base_url: str = BASE_URL, timeout: float = 300) -> str:
     """Where the model sees `target` on a PNG, as "x,y" from 0 to 1000 (Qwen's grounding scale), or "" if nowhere."""
-    reply = _vision(png, LOCATE_PROMPT.format(target=target), base_url, timeout)
+    reply = _vision(png, LOCATE_PROMPT.format(target=target), base_url, timeout, effort="none")
     m = re.search(r'"x"\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(\d+(?:\.\d+)?)', reply)
     if not m or not all(0 <= float(v) <= 1000 for v in m.groups()):
         return ""
     return f"{m[1]},{m[2]}"
 
 
-def _vision(png: bytes, text: str, base_url: str, timeout: float) -> str:
-    import urllib.request
-
+def _vision(png: bytes, text: str, base_url: str, timeout: float, effort: str | None = None) -> str:
     image = "data:image/png;base64," + base64.b64encode(png).decode()
     body = {"model": effective_model(), "temperature": 0.2, "max_tokens": 8192,
             "messages": [{"role": "user", "content": [{"type": "text", "text": text},
                                                       {"type": "image_url", "image_url": {"url": image}}]}]}
-    req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _open(base_url.rstrip("/") + "/chat/completions", body, timeout, effort) as r:
         return (json.load(r)["choices"][0]["message"].get("content") or "").strip()

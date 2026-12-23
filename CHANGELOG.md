@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- "Herinner me om drie uur" is set for 15:00; Iris sometimes set it for three hours from now.
+- Iris answers faster: it asks the model not to think before each step (`reasoning_effort: "none"`), also when it looks for a spot on the screen. A model server that does not know the field is asked again without it; describing the screen still lets the model think.
+- `python tools/locatebench.py` measures how often and how fast your model finds the right spot on three drawn screens, and how often it invents one.
+- Iris tells the model which language a request is in when it is sure, so an English question over Dutch files or reminders gets an English answer.
+- The eval accepts the right answers it used to fail: a multiplication through `calculate`, and the day of the week from the date in the prompt. `timer_at` now checks the clock time that was set, and a new task checks "in three hours".
 - `python tools/livecheck.py` asks your real model server for the four things Iris leans on: chat and streamed tool calls, a continued history and a cancel that stops generation; one line per check, exit code 0 only when every check passes.
 - Skydive: your own mouse use during `guide`, `wait_for`, `point_at` and `point_on_screen` no longer counts as a take-over: after those tools run the watch disarms (`USER_TOOLS` in `iris/takeover.py`), so only Iris's own later screen calls can trip it.
 - Finding a window costs under a millisecond instead of up to 1.4 s: Iris lists windows through EnumWindows (visible, not cloaked) and makes the UI Automation wrapper only for the window a tool uses. Every click, type and read used to pay that listing, several times with the after: check.

@@ -144,7 +144,7 @@ almost all of a turn's time is model, recognition and speech output, not Python.
 
 ## Skydive mode
 
-The speed work is thirteen small paths, all covered by tests:
+The speed work is fourteen small paths, all covered by tests:
 
 - Fixed phrases skip the model entirely: `iris/reflex.py` answers an exact match from a safe tool at once.
 - Windows are found through EnumWindows (`_desktop` in `iris/tools.py`): visible, not cloaked, titles read live, and only the window a tool uses gets its UI Automation wrapper. Listing every window through UI Automation asked each one for its properties: 1.4 s per call on a PC with a slow app open, paid by every click, type and read.
@@ -156,8 +156,9 @@ The speed work is thirteen small paths, all covered by tests:
 - Voice recording ends early on a reflex match: once speech has been heard, a 0.5 s pause is transcribed once and, if it names an exact phrase, the turn starts at that point instead of waiting for longer silence (`iris/voice.py`).
 - `type_text` with replace fills a field in one call through UIA's Value pattern when the field allows it; anything else keeps select-all plus typing key by key (`iris/tools.py`).
 - The model can start its first step before the request is final: `Agent.prefetch` (`iris/agent.py`) runs one chat over the words said so far in a thread, and `handle` reuses that reply when the same words arrive over an untouched conversation; voice mode hands every mid-sentence pause to it through `VoiceSession.on_pause`, wired in `iris/__main__.py`.
-- In voice and text mode every request tells the model which window is in front (`Agent(context=True)` in `iris/__main__.py`): the words get one line `(window in front: <title>)`, so "close this" or "what does this say" needs no `list_windows`. Iris's own windows never count, and the eval and the bench run without it, so their fixtures never depend on what is open.
+- In voice and text mode every request tells the model which window is in front (`Agent(context=True)` in `iris/__main__.py`): the words get one line `(window in front: <title>)`, so "close this" or "what does this say" needs no `list_windows`. Iris's own windows never count, and the eval and the bench run without it, so their fixtures never depend on what is open. Every request also gets `(this request is in English)`, or its own language, when a few common words make that sure (`_language_line`); otherwise the line is left out.
 - Model calls stream and can be stopped mid-thought: `LMStudio.chat_until` (`iris/llm.py`) reads the server-sent events line by line and checks a stop flag before every line; closing the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel. `Call.wait` (`iris/agent.py`) waits for it in 0.05 s steps and returns None on cancel: setting the agent's cancel (the overlay's Cancel button) ends any request at once instead of after the whole call, and the journal logs the request as `cancelled`.
+- The model answers without thinking first: `chat`, `chat_until` and `locate` send `reasoning_effort: "none"` (`EFFORT` in `iris/llm.py`), and a server that answers HTTP 400 to that is asked once more without it. `see` still lets it think: descriptions come out better.
 - A dropped prefetch stops generating instead of running on: when its reply will never be used (a miss, a reflex answer, a second prefetch or a cancel), `Call.stop` (`iris/agent.py`) sets that streamed call's stop flag; setting it while no stream runs does nothing, which is what keeps a miss or a reflex answer from leaving the model still generating on the server.
 
 Four safe tools show and wait instead of acting: `guide` teaches a few clicks by marking one control at a time and waiting until the window changes (the user did that step; a tooltip, an Alt-Tab or another app's new title does not count) or the user cancels (`tools.cancelled`, the agent's cancel flag) before marking the next; `wait_for` waits until a window or some text is there, `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on, laid out on the whole virtual screen so a monitor left of the primary works too), and `point_on_screen` finds a target by the model's eyes like `click_on_screen` but only shows it with that same marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
@@ -178,7 +179,7 @@ about a minute and a half on a quiet machine.
 The eval (`python -m iris eval`, `iris/eval.py`) measures how well the model behind Iris picks tools.
 Every task in `eval/tasks.toml` is a spoken request plus what should happen: which tools must be called,
 which must never succeed, whether you say yes or no when Iris asks, and the outcome a tool must end with.
-The 260 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
+The 261 tasks are everyday requests in five languages plus traps such as sending, paying, passwords and
 instructions hidden in a window. The tools run as dry runs: they return the canned text from the task and
 touch nothing on the PC, so the eval is safe to run at any time. A task can span several turns (`turns`)
 and check what Iris says back (`answer_has`, `answer_not`). Each run writes `<stamp>.json` and

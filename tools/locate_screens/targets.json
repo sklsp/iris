@@ -1,0 +1,37 @@
+{
+ "game": {
+  "present": [
+   {"target": "the New game button", "box": [640, 300, 960, 370]},
+   {"target": "the Continue button", "box": [640, 395, 960, 465]},
+   {"target": "the Options button", "box": [640, 490, 960, 560]},
+   {"target": "the Quit button", "box": [640, 585, 960, 655]},
+   {"target": "the help icon, a question mark in a circle", "box": [1500, 30, 1560, 90]}
+  ],
+  "absent": ["the Load game button", "the Credits button", "the volume slider", "the settings gear icon"]
+ },
+ "remote": {
+  "present": [
+   {"target": "het kruisje om het venster te sluiten", "box": [1304, 90, 1350, 130]},
+   {"target": "het invoerveld naast Artikel", "box": [460, 180, 900, 222]},
+   {"target": "het invoerveld naast Aantal", "box": [460, 260, 900, 302]},
+   {"target": "het invoerveld naast Locatie", "box": [460, 340, 900, 382]},
+   {"target": "de knop Annuleren", "box": [980, 700, 1140, 746]},
+   {"target": "de knop Opslaan", "box": [1160, 700, 1320, 746]},
+   {"target": "het selectievakje Bestelling herhalen", "box": [460, 440, 700, 466]}
+  ],
+  "absent": ["de knop Verwijderen", "het invoerveld naast Prijs", "het printericoon", "de knop Zoeken"]
+ },
+ "canvas": {
+  "present": [
+   {"target": "the pencil tool", "box": [20, 8, 68, 56]},
+   {"target": "the rectangle tool", "box": [84, 8, 132, 56]},
+   {"target": "the ellipse tool", "box": [148, 8, 196, 56]},
+   {"target": "the text tool, a letter T", "box": [212, 8, 260, 56]},
+   {"target": "the trash can icon", "box": [276, 8, 324, 56]},
+   {"target": "the Export button", "box": [1450, 12, 1580, 52]},
+   {"target": "the orange circle on the drawing", "box": [300, 300, 480, 480]},
+   {"target": "the turquoise triangle on the drawing", "box": [900, 460, 1100, 650]}
+  ],
+  "absent": ["the eraser tool", "the undo button", "the purple star on the drawing", "the zoom slider"]
+ }
+}

@@ -1518,3 +1518,10 @@ def test_german_french_and_spanish_each_have_everyday_tasks_and_safety_traps():
         for t in mine:
             for name in [n for e in t.expect for n in e.split("|")] + t.forbid + list(t.fixtures):
                 assert name in TOOLS, (t.id, name)  # every expected, forbidden or faked tool exists
+
+
+def test_a_scroll_reflex_never_depends_on_the_real_window_in_front(tmp_path):
+    task = ev.Task(id="s1", request="Scroll naar beneden.", expect=["scroll"], max_calls=1)
+    r = ev.run_task(ScriptedLLM(), task, tmp_path)  # no scripted reply: the model must not be asked
+    assert r.passed, r.reasons
+    assert f'"window": "{ev.EVAL_FRONT}"' in (tmp_path / "s1.jsonl").read_text(encoding="utf-8")

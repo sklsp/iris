@@ -138,6 +138,7 @@ class Result:
 # The day the fixtures are written for (clock, reminders, weather all say 1 November 2026): the eval must not
 # depend on the day it runs.
 EVAL_TODAY = "Sunday 01 November 2026"
+EVAL_FRONT = "Naamloos - Kladblok"  # the window in front: a scroll reflex must not depend on the real desktop
 
 
 def run_task(llm, task: Task, journal_dir=None) -> Result:
@@ -148,7 +149,8 @@ def run_task(llm, task: Task, journal_dir=None) -> Result:
     old_mode = os.environ.get("IRIS_CONFIRM")  # restored after the task, so one mode never leaks into the next
     os.environ["IRIS_CONFIRM"] = task.mode  # agent.important_only() reads it per request
     try:
-        agent = Agent(llm, lambda q: task.confirm == "yes", Journal(path), dry_tools(task.fixtures), today=EVAL_TODAY)
+        agent = Agent(llm, lambda q: task.confirm == "yes", Journal(path), dry_tools(task.fixtures), today=EVAL_TODAY,
+                      foreground=lambda: EVAL_FRONT)
         start = time.perf_counter()
         answer_text = agent.handle(task.request)
         for turn in task.turns:

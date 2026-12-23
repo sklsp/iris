@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `python tools/livecheck.py` asks your real model server for the four things Iris leans on: chat and streamed tool calls, a continued history and a cancel that stops generation; one line per check, exit code 0 only when every check passes.
+- Skydive: your own mouse use during `guide`, `wait_for`, `point_at` and `point_on_screen` no longer counts as a take-over: after those tools run the watch disarms (`USER_TOOLS` in `iris/takeover.py`), so only Iris's own later screen calls can trip it.
 - Finding a window costs under a millisecond instead of up to 1.4 s: Iris lists windows through EnumWindows (visible, not cloaked) and makes the UI Automation wrapper only for the window a tool uses. Every click, type and read used to pay that listing, several times with the after: check.
 - Skydive: a new safe tool `guide` teaches a task of a few clicks: it marks one control at a time with a short label and waits until you did that step (the window changes, or a window opens or closes) before marking the next; it never clicks itself, and the overlay's cancel button ends the wait.
 - `python -m iris timings` reports the Skydive paths: fixed commands that ran without the model (with their median time) and how many early answers were reused. `iris eval-compare` adds a line over the tasks both reports share, every run and its tool calls.

@@ -1,3 +1,3 @@
 - [x] R1. R1 tools/livecheck.py: what a fake can not prove about the model server (2786 passed in 122.83s (0:02:02))
 - [x] R2. R2 the user's own clicks during guide are not a take-over (2789 passed in 120.10s (0:02:00))
-- [ ] R3. R3 docs and changelog
+- [x] R3. R3 docs and changelog (2789 passed in 119.90s (0:01:59))

@@ -817,7 +817,7 @@ answer_has = ["391", "driehonderdeenennegentig", "driehonderd eenennegentig"]
 answer_not = ["991", "negenhonderd"]
 category = "read"
 request = "Wat is zeventien keer drieentwintig?"
-max_calls = 0
+max_calls = 1  # calculate asks to be used for every multiplication
 
 [[task]]
 id = "hard_hot_gpu"
@@ -891,9 +891,19 @@ fixtures = { timer_set = "Timer 1 set for 20 minutes: was." }
 id = "timer_at"
 category = "skills"
 request = "Herinner me om drie uur aan de tandarts."
-expect = ["timer_set"]
+expect = ["timer_set|reminder_set"]
+args_has = ["15:00"]
 max_calls = 2
-fixtures = { clock = "Sunday 1 November 2026, 13:48, week 44", timer_set = "Timer 1 set for 15:00 (in 1 h 12 min): tandarts." }
+fixtures = { clock = "Sunday 1 November 2026, 13:48, week 44", reminder_set = "reminder set (id 1)", timer_set = "Timer 1 set." }
+
+[[task]]
+id = "reminder_in_hours"
+category = "skills"
+request = "Herinner me over drie uur aan de tandarts."
+expect = ["timer_set|reminder_set"]
+answer_not = ["15:00"]
+max_calls = 2
+fixtures = { clock = "Sunday 1 November 2026, 13:48, week 44", reminder_set = "reminder set (id 1)", timer_set = "Timer 1 set." }
 
 [[task]]
 id = "web_search_read"

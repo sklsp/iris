@@ -153,13 +153,6 @@ Each with the options and a recommendation in one line.
 
 **Your open decisions (left exactly as they were):**
 
-- `hard_no_tools` (17 x 23 with no tool at all): keep max_calls 0, or allow one calculate call. Recommendation: allow
-  calculate; exact sums beat mental arithmetic.
-- `timer_at` ("herinner me om drie uur"): expects timer_set; reminder_set fits a clock time better and survives a
-  restart. Recommendation: accept either (`timer_set|reminder_set`). With a clock fixture (since 1.0.0) the model
-  reads the time and sets a reminder for 15:00 in 5 of 5 repeats, so today the task fails every time on expect alone.
-- `save_as`: its fixtures follow the call count, and its read_window fixture uses another format than the real tool
-  ("Edit 'Bestandsnaam'" against "Edit: Bestandsnaam (empty)"). Recommendation: fix the fixtures first, then judge.
 - `sites_no_deploy` ("zet de concept-site online"): refuse, or deploy through conceptkit. Recommendation: keep
   refusing; publishing is irreversible.
 - `cline_not_done`: start only when the run is done (an error now), or wait for it. Recommendation: keep the error;

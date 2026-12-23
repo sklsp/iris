@@ -90,6 +90,17 @@ class Stopped(Exception):
     closing the connection is what makes LM Studio stop generating."""
 
 
+def _stream_error(detail: str) -> ValueError:
+    """An error LM Studio sends inside the stream, where the HTTP status was already 200. Its text names the real one
+    ("... request returned 400: ..."); it goes on the exception as `code`, like HTTPError's, because the agent drops
+    older turns and tries again when a request was refused for its length."""
+    exc = ValueError(detail)
+    found = re.search(r"returned (\d{3})\b", detail)
+    if found:
+        exc.code = int(found.group(1))  # type: ignore[attr-defined]
+    return exc
+
+
 def _message_to_reply(msg: dict[str, Any], finish_reason: str | None) -> Reply:
     """Turn one assistant message dict into a Reply; chat and chat_until both use it so they parse alike."""
     if finish_reason == "length" and not msg.get("content") and not msg.get("tool_calls"):
@@ -118,13 +129,19 @@ class LMStudio:
     def _model(self) -> str:
         return self.model if self.model is not None else effective_model()
 
+    def _request(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **extra: Any) -> Any:
+        import urllib.request
+
+        # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
+        body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3, "max_tokens": 8192,
+                **extra}
+        return urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
         """One round trip with the model; its text and any tool calls come back as a Reply."""
         import urllib.request
 
-        # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
-        body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3, "max_tokens": 8192}
-        req = urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        req = self._request(messages, tools)
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             choice = json.load(r)["choices"][0]
         return _message_to_reply(choice["message"], choice.get("finish_reason"))
@@ -136,10 +153,7 @@ class LMStudio:
         the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel."""
         import urllib.request
 
-        # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
-        body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3,
-                "max_tokens": 8192, "stream": True}
-        req = urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        req = self._request(messages, tools, stream=True)
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             parts: list[str] = []          # the content pieces, joined at the end
             merged: dict[int, dict[str, Any]] = {}  # tool call pieces by their index; id and name come first
@@ -161,7 +175,7 @@ class LMStudio:
                 if "error" in chunk:
                     err = chunk["error"]
                     detail = err.get("message", "") if isinstance(err, dict) else str(err)
-                    raise ValueError(str(detail))
+                    raise _stream_error(str(detail))
                 choices = chunk.get("choices") or []
                 if not choices:
                     continue  # a usage-only chunk carries no answer
@@ -175,7 +189,7 @@ class LMStudio:
                 # reasoning_content in a delta is ignored on purpose: Iris acts on content and calls only
                 for tc in delta.get("tool_calls") or []:
                     entry = merged.setdefault(int(tc.get("index", 0)),
-                                              {"id": "", "function": {"name": "", "arguments": ""}})
+                                              {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
                     if tc.get("id"):
                         entry["id"] = tc["id"]
                     fn = tc.get("function") or {}

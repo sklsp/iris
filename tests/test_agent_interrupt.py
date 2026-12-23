@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any
 
-from iris.agent import Agent, Journal
+from iris.agent import Agent, Call, Journal
 from iris.llm import Reply, Stopped, ToolCall
 from iris.tools import SAFE, Tool
 
@@ -90,7 +90,7 @@ class InstantLLM:
 
 
 class ChatOnlyLLM:
-    """Most existing fakes only have chat(); the agent must still work through its _model_call fallback."""
+    """Most existing fakes only have chat(); the agent must still work through plain chat."""
 
     def __init__(self) -> None:
         self.calls = 0
@@ -121,7 +121,7 @@ def test_cancel_during_generation_returns_at_once_and_closes_the_call(tmp_path):
 
     threading.Thread(target=cancel_later, daemon=True).start()
     t0 = time.monotonic()
-    result = a.handle("zebra facts")  # no prefetch here: this goes through Agent._model_call
+    result = a.handle("zebra facts")  # no prefetch here: this is a plain first call
     elapsed = time.monotonic() - t0
     assert result == ""
     assert elapsed < 2.0  # the call never released; returning at all proves cancel ended the wait, not the stream
@@ -143,7 +143,7 @@ def test_reflex_answer_after_a_prefetch_drops_it(tmp_path):
 
     assert isinstance(result, str) and not result.startswith("error:")
     assert llm.closed.wait(2)  # the dropped first step ended instead of generating on the server
-    assert pf is not None and pf[4].is_set()
+    assert pf is not None and pf[2].stopped.is_set()
     events = [e["event"] for e in journal(tmp_path)]
     assert "reflex" in events and "answer" in events
 
@@ -164,7 +164,7 @@ def test_window_switch_between_pause_and_end_is_a_miss_that_drops_the_prefetch(t
     pf_events = [e for e in journal(tmp_path) if e["event"] == "prefetch"]
     assert pf_events and pf_events[0]["hit"] is False
     assert len(llm.calls) == 2  # the prefetch's call plus the real one; a hit would have made only one
-    assert pf is not None and pf[4].is_set()  # the miss dropped it
+    assert pf is not None and pf[2].stopped.is_set()  # the miss dropped it
 
 
 def test_second_prefetch_stops_the_first_streams_call(tmp_path):
@@ -177,7 +177,7 @@ def test_second_prefetch_stops_the_first_streams_call(tmp_path):
     a.prefetch("beta")  # new words before the pause ends: replace it
 
     assert llm.closed.wait(2)  # the replaced call saw stop() and closed instead of running on
-    assert not a._prefetch[4].is_set()  # the new prefetch is still live, waiting to be used
+    assert not a._prefetch[2].stopped.is_set()  # the new prefetch is still live, waiting to be used
 
 
 def test_cancel_ends_the_wait_on_a_prefetch_being_awaited(tmp_path):
@@ -189,7 +189,7 @@ def test_cancel_ends_the_wait_on_a_prefetch_being_awaited(tmp_path):
     assert llm.started.wait(5)  # the first step is already streaming
 
     def cancel_later():
-        time.sleep(0.2)  # let handle reach _await_prefetch first: then the await branch ends the wait
+        time.sleep(0.2)  # let handle reach Call.wait first: then the await branch ends the wait
         a.cancel.set()
 
     threading.Thread(target=cancel_later, daemon=True).start()
@@ -262,7 +262,7 @@ def test_prefetch_hit_reuses_the_reply_and_never_sets_its_stop_flag(tmp_path):
 
     assert a.handle("zebra facts") == "Ok."  # the prefetched reply answers this request
     assert len(llm.calls) == 1  # one streamed call total: reused, not paid for again
-    assert pf is not None and not pf[4].is_set()  # a hit uses the call; its stop flag stays clear
+    assert pf is not None and not pf[2].stopped.is_set()  # a hit uses the call; its stop flag stays clear
 
 
 def test_next_request_after_a_cancel_has_valid_history(tmp_path):
@@ -284,3 +284,21 @@ def test_next_request_after_a_cancel_has_valid_history(tmp_path):
 
     a.llm = InstantLLM()  # the next request sends this very history to the model: it must answer normally
     assert a.handle("zebra facts") == "Ok."
+
+
+def test_the_call_keeps_its_own_history_when_the_turn_ends_first():
+    """After a cancel the agent writes on while the thread may still be busy: that must not reach the request."""
+    go, seen = threading.Event(), []
+
+    class SlowStart:
+        def chat(self, messages, tools):
+            assert go.wait(5)  # the thread reads the messages only after the agent's list has changed
+            seen.extend(messages)
+            return Reply("Ok.", [], {"role": "assistant", "content": "Ok."})
+
+    history = [{"role": "user", "content": "first"}]
+    call = Call(SlowStart(), history, [])
+    history.append({"role": "assistant", "content": "(cancelled by the user)"})
+    go.set()
+    assert call.wait(threading.Event()) is not None
+    assert seen == [{"role": "user", "content": "first"}]

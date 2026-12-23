@@ -195,7 +195,7 @@ def test_prefetched_tool_call_still_goes_through_confirm(tmp_path):
 
 def _wait_prefetch(a):
     """The prefetch thread really runs; join it so the reply is in place before handle reads it."""
-    a._prefetch[2].join(5)
+    a._prefetch[2].thread.join(5)
 
 
 def test_a_prefetched_tool_call_runs_once_and_the_next_step_asks_the_model(tmp_path):

@@ -151,35 +151,44 @@ def _prefetch_key(text: str) -> str:
     return re.sub(r"[\s.?!]", "", text.casefold())
 
 
-Prefetch = tuple[str, int, threading.Thread, dict[str, Any], threading.Event]  # (key, len, thread, holder, stop)
+class Call:
+    """One model call in its own daemon thread, so a cancel never has to wait for the model.
+
+    chat_until streams, so stop() ends it at its next line and closes the connection; that is what makes LM Studio
+    stop generating. An llm with only chat (most test fakes) runs to its end with nobody waiting for it."""
+
+    def __init__(self, llm: Any, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]):
+        self.stopped = threading.Event()
+        self._reply: Reply | None = None
+        self._exc: Exception | None = None
+        messages = list(messages)  # a copy: the turn may end, and its history change, while the thread still runs
+
+        def run() -> None:
+            try:
+                self._reply = (llm.chat_until(messages, schemas, self.stopped.is_set) if hasattr(llm, "chat_until")
+                               else llm.chat(messages, schemas))
+            except Exception as exc:  # raised again in wait(), where a plain chat call would have raised it
+                self._exc = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def wait(self, cancel: threading.Event) -> Reply | None:
+        """The reply, or the call's own error; None as soon as `cancel` is set, which also stops the call."""
+        while self.thread.is_alive():
+            if cancel.is_set():
+                self.stop()
+                return None
+            self.thread.join(0.05)
+        if self._exc is not None:
+            raise self._exc
+        return self._reply
 
 
-def _drop_prefetch(entry: Prefetch | None) -> None:
-    """Tell a prefetch that will not be used to end its streamed call at its next line, closing the connection.
-
-    Setting the event when no stream is running does nothing; this is what keeps a miss, a reflex answer or a cancel
-    from leaving the model's first step still generating on the server."""
-    if entry is not None:
-        entry[4].set()
-
-
-def _await_prefetch(entry: Prefetch, cancel: threading.Event) -> Reply | None:
-    """The reply a prefetch thread already computed; its error is raised here where the chat call would have raised it.
-
-    The wait ends like a normal model call: the join is counted as this step's model time. And `cancel` -- this
-    request's cancel flag -- ends it too: None then means cancelled, exactly as Agent._model_call returns."""
-    _, _, thread, holder, _stop = entry
-    while True:
-        if cancel.is_set():  # checked before every step: a cancel must not wait out the rest of the join
-            _drop_prefetch(entry)  # this reply will never be used; end its streamed call instead
-            return None
-        thread.join(0.05)  # in steps, so the check above keeps running while the prefetch is still computing
-        if not thread.is_alive():
-            break
-    if "exc" in holder:
-        raise holder["exc"]  # _handle's except treats it exactly like an error from self.llm.chat
-    reply: Reply = holder["reply"]
-    return reply
+Prefetch = tuple[str, int, Call]  # (request key, history length, the call)
 
 
 # What Iris says when the model can not answer, per language: en, nl, de, fr, es.
@@ -294,40 +303,6 @@ class Agent:
         """The request as the model reads it: the words, plus the window in front when there is one."""
         return f"{text}\n(window in front: {front})" if front else text
 
-    def _model_call(self, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]) -> Reply | None:
-        """One model call in a daemon thread, waited for in 0.05 s steps so self.cancel ends the wait at once.
-
-        The thread uses chat_until when this llm has it (the streamed call whose stop() can end generation) and plain
-        chat otherwise (most test fakes). None means cancelled: `stopped` is then set, so a streamed call raises
-        Stopped on its next line and closes the connection; any other exception from the thread is re-raised here,
-        where the call itself would have raised it."""
-        holder: dict[str, Any] = {}
-        stopped = threading.Event()  # chat_until's stop(): True once cancel was seen; set before None is returned
-        snapshot = list(messages)  # a COPY of the list: _trim or an error path may rewrite self.messages while it runs
-
-        def run() -> None:
-            try:
-                if hasattr(self.llm, "chat_until"):
-                    holder["reply"] = self.llm.chat_until(snapshot, schemas, stopped.is_set)  # the real streamed call
-                else:
-                    holder["reply"] = self.llm.chat(snapshot, schemas)  # most test fakes only have chat
-            except Exception as exc:  # re-raised below where the call would have raised it; never lost in a thread
-                holder["exc"] = exc
-
-        thread = threading.Thread(target=run, daemon=True)
-        thread.start()
-        while True:
-            if self.cancel.is_set():  # checked before every step: cancel ends the wait at once, not after the call
-                stopped.set()  # tell a streamed call to end; chat_until then closes its connection on its next line
-                return None
-            thread.join(0.05)  # in steps of 0.05 s, so the check above keeps running while the model thinks
-            if not thread.is_alive():
-                break
-        if "exc" in holder:
-            raise holder["exc"]
-        reply: Reply = holder["reply"]
-        return reply
-
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.
 
@@ -342,23 +317,10 @@ class Agent:
         user = {"role": "user", "content": self._user_content(text, front)}
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(today=self.today)},
                                           *self.messages[1:], user]
-        holder: dict[str, Any] = {}
-        stop = threading.Event()  # chat_until's stop(): set when this prefetch is dropped (miss, reflex answer, cancel)
-
-        def run() -> None:
-            try:
-                if hasattr(self.llm, "chat_until"):
-                    holder["reply"] = self.llm.chat_until(messages, schemas, stop.is_set)  # the real streamed call
-                else:
-                    holder["reply"] = self.llm.chat(messages, schemas)  # most test fakes only have chat
-            except Exception as exc:  # stored and re-raised where a chat call would raise it; never lost in the thread
-                holder["exc"] = exc
-
-        _drop_prefetch(self._prefetch)  # a second prefetch replaces the first: end its streamed call, not just drop it
-        thread = threading.Thread(target=run, daemon=True)
+        if self._prefetch is not None:
+            self._prefetch[2].stop()  # this one replaces it
         # the window in front is part of the key: a switch between the pause and the end of speech is a miss
-        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), thread, holder, stop)
-        thread.start()
+        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), Call(self.llm, messages, schemas))
 
     def handle(self, request: str) -> str:
         """Run a request through model and tools until it is answered, refused or cancelled; returns what Iris says."""
@@ -432,7 +394,8 @@ class Agent:
                 self.messages.append({"role": "assistant", "content": answer or f"(done: {name})"})
                 # logged like every other request's end, so one entry per request marks it answered without a model call
                 self.journal.log(event="answer", text=answer)
-                _drop_prefetch(pf)  # a reflex answers without the model; end the prefetch this request will not use
+                if pf is not None:
+                    pf[2].stop()  # a reflex answers without the model
                 self._trim()
                 return answer
             # the tool failed in its own words: fall through to the model loop so it can make sense of that
@@ -443,12 +406,11 @@ class Agent:
             # a miss logs it too, so the journal shows how often the guess was wrong rather than only when right
             self.journal.log(event="prefetch", hit=use_pf)
             if not use_pf:
-                _drop_prefetch(pf)  # a miss drops this first step: end its streamed call instead of leaving it running
+                pf[2].stop()  # a miss: end its call instead of leaving it running on the server
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
         retried = False  # a refused request drops the older turns once and tries again before giving up
         for _ in range(MAX_STEPS):
-            if self.cancel.is_set():  # cancelled before this step even started: a waiting prefetch ends with it too
-                _drop_prefetch(pf)
+            if self.cancel.is_set():
                 return self._cancelled()
             t0 = self.clock()
             self._llm_calls += 1
@@ -456,9 +418,9 @@ class Agent:
             try:
                 if first_step and pf is not None:
                     self._prefetched = True  # this request's answer was computed before the request became final
-                    reply = _await_prefetch(pf, self.cancel)  # waits like a chat call; cancel ends the wait (None)
+                    reply = pf[2].wait(self.cancel)
                 else:
-                    reply = self._model_call(self.messages, schemas)  # streamed in a thread; cancel ends it at once
+                    reply = Call(self.llm, self.messages, schemas).wait(self.cancel)
             except _llm_errors() as exc:
                 self._llm_ms += self.clock() - t0  # a failed call still cost model time
                 # LM Studio is down or full: end this turn only and keep the voice loop alive
@@ -482,7 +444,6 @@ class Agent:
                 return _sorry("down", request)
             self._llm_ms += self.clock() - t0  # a cancelled step counted too: time was spent before it stopped
             if reply is None or self.cancel.is_set():  # cancelled while the model was thinking: its reply is dropped
-                _drop_prefetch(pf)  # any prefetch this request has not used ends with the request
                 return self._cancelled()
             self.messages.append(reply.raw)
             if not reply.calls:

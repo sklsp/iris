@@ -136,8 +136,8 @@ def test_chat_until_merges_two_tool_calls_whose_arguments_arrive_interleaved(mod
     assert reply.calls == [ToolCall(id="call_a", name="open_app", args={"app": "Calculator"}),
                            ToolCall(id="call_b", name="type_text", args={"text": "hi"})]
     assert reply.raw == {"role": "assistant", "content": "", "tool_calls": [
-        {"id": "call_a", "function": {"name": "open_app", "arguments": '{"app": "Calculator"}'}},
-        {"id": "call_b", "function": {"name": "type_text", "arguments": '{"text":"hi"}'}},
+        {"id": "call_a", "type": "function", "function": {"name": "open_app", "arguments": '{"app": "Calculator"}'}},
+        {"id": "call_b", "type": "function", "function": {"name": "type_text", "arguments": '{"text":"hi"}'}},
     ]}
 
 
@@ -217,3 +217,14 @@ def test_chat_until_stop_after_two_chunks_closes_the_connection(model_server):
     assert calls["n"] == 3
     assert state["failed"].wait(5), "the server never saw a failed write"
     assert state["write_errors"] == 1  # the handler stops writing at its first failure
+
+
+def test_a_refusal_inside_the_stream_carries_its_status_code(model_server):
+    # LM Studio's own words for a context that is too long: HTTP 200, then this error inside the stream
+    detail = ('Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (70288 tokens) '
+              'exceeds the available context size (65536 tokens), try increasing it"}}')
+    _state, url = model_server([_sse({"error": {"message": detail}})])
+
+    with pytest.raises(ValueError) as excinfo:
+        LMStudio(base_url=url, model="m").chat_until([], [], lambda: False)
+    assert getattr(excinfo.value, "code", None) == 400  # what makes the agent drop older turns and try again

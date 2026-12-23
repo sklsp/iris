@@ -114,7 +114,7 @@ def test_prefetch_hits_with_the_same_window_and_sends_the_same_content(tmp_path)
     agent, llm = make(tmp_path, lambda: "Naamloos - Kladblok")
     agent.prefetch("wat staat hier")
     assert agent._prefetch is not None
-    agent._prefetch[2].join(5)
+    agent._prefetch[2].thread.join(5)
     agent.handle("Wat staat hier?")
     assert len(llm.calls) == 1  # the prefetched first step was used
     assert last_user(llm) == "wat staat hier\n(window in front: Naamloos - Kladblok)"
@@ -126,7 +126,7 @@ def test_prefetch_misses_when_another_window_came_in_front(tmp_path):
     agent, llm = make(tmp_path, lambda: next(fronts))
     agent.prefetch("wat staat hier")
     assert agent._prefetch is not None
-    agent._prefetch[2].join(5)
+    agent._prefetch[2].thread.join(5)
     agent.handle("wat staat hier")
     assert len(llm.calls) == 2  # the prefetch was for Notepad; the request was made with Word in front
     assert last_user(llm) == "wat staat hier\n(window in front: Document1 - Word)"

@@ -1,0 +1,5 @@
+- [x] P1. LMStudio.chat_until: a streamed reply that can be stopped (2762 passed in 119.26s (0:01:59))
+- [ ] P2. P2 Agent: a cancel ends a model call at once
+- [ ] P3. P3 wait_for ends on a cancel
+- [ ] P4. P4 bench: how fast a cancel is
+- [ ] P5. P5 docs and changelog

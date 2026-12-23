@@ -7,6 +7,7 @@ import copy
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,30 @@ class Reply:
     raw: dict[str, Any] = field(default_factory=dict)  # the assistant message, to append to the history as-is
 
 
+class Stopped(Exception):
+    """chat_until raised this when its stop callback turned True. The response was closed first;
+    closing the connection is what makes LM Studio stop generating."""
+
+
+def _message_to_reply(msg: dict[str, Any], finish_reason: str | None) -> Reply:
+    """Turn one assistant message dict into a Reply; chat and chat_until both use it so they parse alike."""
+    if finish_reason == "length" and not msg.get("content") and not msg.get("tool_calls"):
+        # an empty reply would make Iris say nothing; as a ValueError the agent reports a model error instead
+        raise ValueError("the model ran out of tokens while thinking")
+    calls = []
+    for c in msg.get("tool_calls") or []:
+        raw_args = c["function"].get("arguments") or "{}"
+        try:  # some servers send the arguments as an object instead of a JSON string
+            args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args)
+        except (json.JSONDecodeError, TypeError):
+            args = {"_unparsed": raw_args}
+        calls.append(ToolCall(c.get("id", ""), c["function"]["name"], args))
+    raw = {"role": "assistant", "content": msg.get("content") or ""}
+    if msg.get("tool_calls"):
+        raw["tool_calls"] = msg["tool_calls"]
+    return Reply(msg.get("content") or "", calls, raw)
+
+
 class LMStudio:
     def __init__(self, base_url: str = BASE_URL, model: str | None = None, timeout: float = 300):
         self.url = base_url.rstrip("/") + "/chat/completions"
@@ -102,22 +127,69 @@ class LMStudio:
         req = urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             choice = json.load(r)["choices"][0]
-        msg = choice["message"]
-        if choice.get("finish_reason") == "length" and not msg.get("content") and not msg.get("tool_calls"):
-            # an empty reply would make Iris say nothing; as a ValueError the agent reports a model error instead
-            raise ValueError("the model ran out of tokens while thinking")
-        calls = []
-        for c in msg.get("tool_calls") or []:
-            raw_args = c["function"].get("arguments") or "{}"
-            try:  # some servers send the arguments as an object instead of a JSON string
-                args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args)
-            except (json.JSONDecodeError, TypeError):
-                args = {"_unparsed": raw_args}
-            calls.append(ToolCall(c.get("id", ""), c["function"]["name"], args))
-        raw = {"role": "assistant", "content": msg.get("content") or ""}
-        if msg.get("tool_calls"):
-            raw["tool_calls"] = msg["tool_calls"]
-        return Reply(msg.get("content") or "", calls, raw)
+        return _message_to_reply(choice["message"], choice.get("finish_reason"))
+
+    def chat_until(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                   stop: Callable[[], bool]) -> Reply:
+        """A streamed round trip that can be stopped: reads the server-sent events line by line and calls
+        stop() before every line. When stop() is True it closes the response and raises Stopped; closing
+        the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel."""
+        import urllib.request
+
+        # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
+        body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3,
+                "max_tokens": 8192, "stream": True}
+        req = urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            parts: list[str] = []          # the content pieces, joined at the end
+            merged: dict[int, dict[str, Any]] = {}  # tool call pieces by their index; id and name come first
+            finish_reason: str | None = None
+            done = False
+            for raw_line in r:
+                if stop():
+                    raise Stopped  # leaving the with block closes the response, which stops generation
+                line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                if not line or line.startswith(":"):
+                    continue  # a blank keep-alive or a comment carries nothing
+                if not line.startswith("data:"):
+                    continue  # other SSE fields (event:, id:) are not used here
+                payload = line[len("data:"):].strip()
+                if payload == "[DONE]":
+                    done = True
+                    break
+                chunk = json.loads(payload)
+                if "error" in chunk:
+                    err = chunk["error"]
+                    detail = err.get("message", "") if isinstance(err, dict) else str(err)
+                    raise ValueError(str(detail))
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue  # a usage-only chunk carries no answer
+                choice = choices[0]
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                delta = choice.get("delta") or {}
+                piece = delta.get("content")
+                if isinstance(piece, str):
+                    parts.append(piece)
+                # reasoning_content in a delta is ignored on purpose: Iris acts on content and calls only
+                for tc in delta.get("tool_calls") or []:
+                    entry = merged.setdefault(int(tc.get("index", 0)),
+                                              {"id": "", "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        entry["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        entry["function"]["name"] = fn["name"]
+                    piece_args = fn.get("arguments")
+                    if isinstance(piece_args, str):
+                        entry["function"]["arguments"] += piece_args
+        if finish_reason is None and not done:
+            raise ValueError("the model's answer was cut off")
+        msg: dict[str, Any] = {"role": "assistant", "content": "".join(parts)}
+        if merged:
+            msg["tool_calls"] = [merged[i] for i in sorted(merged)]
+        return _message_to_reply(msg, finish_reason)
 
 
 SEE_PROMPT = ("This is a screenshot of the user's Windows screen. Answer the question below in plain text, no "

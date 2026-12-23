@@ -1,8 +1,8 @@
 """Measure Iris without a model: how fast it starts, what one agent turn costs besides the model, how fast the
-dashboard answers, how long a screenshot takes, how big the prompt is and how fast a reflex answers. Every run
-uses a scratch ~/.iris, so it never touches yours.
+dashboard answers, how long a screenshot takes, how big the prompt is, how fast a reflex answers and what a
+prefetched request saves. Every run uses a scratch ~/.iris, so it never touches yours.
 
-    python tools/bench.py            the six measurements, as text
+    python tools/bench.py            the seven measurements, as text
     python tools/bench.py --json     the same as JSON, to compare two runs
 
 1. cold start of `python -m iris --help` and `python -m iris doctor` (median of 5 runs) and the 15 slowest imports
@@ -15,7 +15,9 @@ uses a scratch ~/.iris, so it never touches yours.
 5. the prompt: the system prompt plus the JSON tool schemas the model gets on every call, in characters and in
    tokens, estimated as characters / 4 (a proxy: the real tokenizer is the model's own);
 6. a reflex: "pauze" answered by a dry media_key with no model call at all -- the median of 200 calls after
-   20 warm-up ones.
+   20 warm-up ones;
+7. a prefetched request: handle() called HEAD_START_S into the fake model's THINK_S-second thought about the same
+   text, what Agent.prefetch buys, versus none -- the median of 10 runs each.
 
 The numbers depend on the machine; compare runs made on the same one.
 """
@@ -37,6 +39,8 @@ from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parent.parent
 TODAY = "Sunday 01 November 2026"  # the eval's fixed date, so the prompt is the same on every run
+THINK_S = 0.40        # seconds the bench's fake model spends thinking over one call in prefetch_saving
+HEAD_START_S = 0.25   # how much of that thought has passed before handle() takes it over, in seconds
 
 
 def scratch_env(home: Path) -> dict[str, str]:
@@ -204,6 +208,43 @@ def reflex(home: Path, calls: int = 200, warm: int = 20) -> dict[str, float | in
     return {"median_ms": round(statistics.median(times), 2), "calls": calls}
 
 
+def prefetch_saving(home: Path, runs: int = 10) -> dict[str, float]:
+    """Milliseconds handle() takes when Agent.prefetch started HEAD_START_S s before it, versus none at all.
+
+    The fake model thinks THINK_S s over one call -- a sleep in this file only, never in tests. A run whose request
+    is finalised while that thought still goes waits out only what is left of it; without prefetch handle pays
+    the whole thing."""
+    for key, value in scratch_env(home).items():
+        os.environ[key] = value
+
+    from iris.agent import Agent, Journal
+    from iris.llm import LMStudio, Reply
+
+    class FakeModel:
+        """Answers every request with one call and no tool steps, THINK_S s after being asked."""
+
+        def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
+            time.sleep(THINK_S)  # through bench.time, so a test that fakes the clock makes this instant too
+            return Reply("Sure.", [], {"role": "assistant", "content": "Sure."})
+
+    agent = Agent(cast(LMStudio, FakeModel()), lambda q: True, Journal(home / ".iris" / "journal.jsonl"), today=TODAY)
+    hit_times, direct_times = [], []
+    for i in range(runs):
+        text = f"tell me something new, request {i}"  # no reflex answers these; checked with iris.reflex.match
+        agent.prefetch(text)
+        time.sleep(HEAD_START_S)  # the request takes shape while the fake model is still thinking about it
+        t0 = time.perf_counter()
+        agent.handle(text)
+        hit_times.append((time.perf_counter() - t0) * 1000)
+    for i in range(runs):
+        text = f"tell me something new, request {i}"  # the same requests; only this time nothing was prefetched
+        t0 = time.perf_counter()
+        agent.handle(text)
+        direct_times.append((time.perf_counter() - t0) * 1000)
+    return {"prefetched_median_ms": round(statistics.median(hit_times), 2),
+            "direct_median_ms": round(statistics.median(direct_times), 2)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="print the numbers as JSON")
@@ -221,6 +262,7 @@ def main() -> int:
             "capture": screen_capture(home),
             "prompt": prompt_size(home),
             "reflex": reflex(home),
+            "prefetch": prefetch_saving(home),
         }
     if a.json:
         print(json.dumps(result, indent=1))
@@ -246,6 +288,9 @@ def main() -> int:
     rf = result["reflex"]
     print(f"\nReflex without the model: median {rf['median_ms']} ms for 'pauze' ({rf['calls']} calls after warm-up; "
           "a dry media_key answers, the model is never called)")
+    pf = result["prefetch"]
+    print(f"\nPrefetched request with a fake model that thinks {THINK_S:g} s: median {pf['direct_median_ms']} ms "
+          f"without prefetch, {pf['prefetched_median_ms']} ms when handle() runs {HEAD_START_S:g} s into the thought")
     return 0
 
 

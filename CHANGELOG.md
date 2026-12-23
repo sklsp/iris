@@ -38,6 +38,10 @@
 - Skydive: `type_text` with replace sets the text through UIA's Value pattern when the field allows it, so filling a field takes one call instead of select-all plus typing key by key.
 - Skydive: `wait_for` waits until a window or some text is there; like the next entry it is a function in `iris/tools.py` that the operator registers as a tool by hand.
 - Skydive: `point_at` draws a click-through marker around one control so you can see where to click; it never clicks, types or moves the mouse and runs as its own process (`iris/pointer.py`).
+- Skydive: `Agent.prefetch` starts the model's first step over the words said so far while a request is still forming; a later call with the same words and an untouched conversation reuses that reply, and its timing line carries `prefetched: true` (`iris/agent.py`).
+- Skydive: voice mode hands every mid-sentence pause to that prefetch through `VoiceSession.on_pause`, wired in `iris/__main__.py`; a reflex match still skips the model entirely.
+- Skydive: `point_on_screen` finds a target with the vision model like `click_on_screen` but only shows it with the click-through marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).
+- Skydive: `tools/bench.py` measures one turn with and without a warm prefetch against its fake model, median of 10 runs each, and prints what the prefetched first step saves.
 
 ## 1.0.0 (release date): steady, safer and measured
 

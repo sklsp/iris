@@ -130,3 +130,34 @@ def test_cancel_during_the_early_transcription_returns_nothing(monkeypatch):
     assert session._record([]) == ""  # the cancel wins: no transcript, nothing to run
     assert calls == [8 * FRAME]  # exactly one transcription happened before it was noticed
     assert sent == []  # and none of the heard/finish steps ran for text that is no longer wanted
+
+
+def test_a_non_reflex_pause_notifies_on_pause_once_and_recording_goes_on(monkeypatch):
+    frames = [VOICE] + [SILENCE] * 23
+    session, calls, _sent, _heard = _session(monkeypatch, ["pauze de muziek", "en morgen?"], frames)
+    pauses: list[str] = []
+    session.on_pause = pauses.append  # main sets this to Agent.prefetch
+
+    assert session._record([]) == "en morgen?"  # the recording still ends on the full transcript
+    assert pauses == ["pauze de muziek"]  # one notification, with exactly the words heard at that pause
+    assert calls[0] == 8 * FRAME and calls[1] == 24 * FRAME  # both transcriptions of the plain path still ran
+
+
+def test_a_reflex_pause_never_notifies_on_pause(monkeypatch):
+    frames = [VOICE] + [SILENCE] * 7
+    session, _calls, _sent, _heard = _session(monkeypatch, ["pauze"], frames)
+    pauses: list[str] = []
+    session.on_pause = pauses.append
+
+    assert session._record([]) == "pauze"  # the fixed command runs at once...
+    assert pauses == []  # ...so there is nothing left to give the model early
+
+
+def test_an_empty_early_transcription_never_notifies_on_pause(monkeypatch):
+    frames = [VOICE] + [SILENCE] * 23
+    session, _calls, _sent, _heard = _session(monkeypatch, ["", "later words"], frames)
+    pauses: list[str] = []
+    session.on_pause = pauses.append
+
+    assert session._record([]) == "later words"
+    assert pauses == []  # nothing was heard at the pause, so there are no words to prefetch for

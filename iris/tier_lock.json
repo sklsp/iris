@@ -294,5 +294,9 @@
   "point_at": {
     "tier": "safe",
     "escalates": false
+  },
+  "point_on_screen": {
+    "tier": "safe",
+    "escalates": false
   }
 }

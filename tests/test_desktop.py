@@ -5,6 +5,7 @@ Fakes only (no real desktop).
 
 import os
 import subprocess
+import sys
 from datetime import datetime
 from http.client import HTTPMessage
 from pathlib import Path
@@ -550,6 +551,38 @@ def test_click_on_screen_maps_the_models_0_to_1000_point_onto_the_area(monkeypat
     assert desktop.click_on_screen("x", "nope") == "error: no window"
 
 
+def test_point_on_screen_shows_a_box_around_the_found_point_without_touching_the_mouse(monkeypatch):
+    m = _fake_mouse(monkeypatch)
+    monkeypatch.setattr(desktop, "_area", lambda window: (100, 200, 1000, 800))
+    monkeypatch.setattr(desktop, "_capture", lambda area: b"PNG")
+    monkeypatch.setattr(llm, "locate", lambda png, target: "500,250")
+    started = []
+
+    def fake_popen(argv, **kwargs):
+        started.append((argv, kwargs))
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    assert desktop.point_on_screen("the OK button", label="OK in Paint") == (
+        "showing the OK button at (600, 400) for 4 s")
+    argv = started[0][0]
+    assert argv[:3] == [sys.executable, "-m", "iris.pointer"]
+    assert argv[3:] == ["580", "380", "40", "40", "4", "OK in Paint"]  # a 40 px box centred on (600, 400)
+    assert started[0][1] == {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                             "stderr": subprocess.DEVNULL}
+    assert m.calls == []  # the pointer process does the showing; here the mouse is never touched
+
+    desktop.point_on_screen("x", seconds=99)  # longer than 15 s stops being a hint: clamped to at most that
+    assert started[1][0][7] == "15"
+    desktop.point_on_screen("x", seconds=0)  # and never less than a second, or the marker flashes past unseen
+    assert started[2][0][7] == "1"
+
+    monkeypatch.setattr(llm, "locate", lambda png, target: "")
+    assert desktop.point_on_screen("a unicorn") == "error: could not find 'a unicorn' on the screen"
+    monkeypatch.setattr(desktop, "_capture", lambda area: b"")
+    assert desktop.point_on_screen("x") == "error: could not capture the screen"
+    assert len(started) == 3  # no marker without a point, exactly as click_on_screen does not click one
+
+
 def test_vision_tools_tiers_and_confirm_text():
     assert tools.TOOLS["look_at_screen"].tier_of({"question": "x"}) == tools.SAFE
     assert tools.TOOLS["click_on_screen"].tier_of({"target": "x"}) == tools.CONFIRM
@@ -565,3 +598,13 @@ def test_click_on_screen_never_for_a_send_or_pay_target():
     assert t.tier_of({"target": "the Send button"}) == tools.NEVER
     assert t.tier_of({"target": "Betalen"}) == tools.NEVER
     assert t.tier_of({"target": "the Play button"}) == tools.CONFIRM
+
+
+def test_point_on_screen_reports_a_window_it_can_not_use_and_starts_nothing(monkeypatch):
+    def gone(window):
+        raise LookupError("'Paint' is minimized; there is nothing to see")
+
+    monkeypatch.setattr(desktop, "_area", gone)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
+    assert desktop.point_on_screen("the OK button", window="paint") == (
+        "error: 'Paint' is minimized; there is nothing to see")

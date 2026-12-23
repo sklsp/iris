@@ -38,6 +38,7 @@ from iris.desktop import (
     lock_screen,
     look_at_screen,
     media_key,
+    point_on_screen,
     screenshot,
     start_menu_match,
 )
@@ -1358,6 +1359,11 @@ TOOLS = {t.name: t for t in [
          " left-click it. Only when click can not find the control by name (games, canvas apps, remote desktops)."
          " Takes about 15 seconds.",
          {"target": S, "window": S}, ["target"], CONFIRM, click_on_screen, _click_on_screen_tier),
+    Tool("point_on_screen",
+         "Show where something is on the screen, or in one window (brought to the front), by what it looks like or"
+         " says: draws a frame around it for a few seconds, with an optional short label. For apps whose controls"
+         " have no names, when the user asks where something is; it never clicks. Takes about 15 seconds.",
+         {"target": S, "label": S, "window": S, "seconds": {"type": "number"}}, ["target"], SAFE, point_on_screen),
     Tool("close_window",
          "Close the first window whose title contains the given text (WM_CLOSE, so the app can still ask to save);"
          " use it when the user asks to close an app or window."

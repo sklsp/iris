@@ -79,11 +79,18 @@ def fake_tk():
     return tk
 
 
+def fake_user32(metrics=(0, 0, 1920, 1080)):
+    """user32 with one 1920x1080 screen as the virtual screen (GetSystemMetrics 76 to 79), unless told otherwise."""
+    u = mock.MagicMock()
+    u.GetWindowLongW.return_value = 0  # no style bit was set before; the OR expression is then plain ints
+    u.GetSystemMetrics.side_effect = lambda i: dict(zip((76, 77, 78, 79), metrics, strict=True))[i]
+    return u
+
+
 def test_main_makes_a_click_through_marker_that_closes_itself():
     """Window over frame and label together, click-through styles on its handle, and one close after seconds*1000."""
     tk = fake_tk()
-    u = mock.MagicMock()
-    u.GetWindowLongW.return_value = 0  # no style bit was set before; the OR expression is then plain ints
+    u = fake_user32()
     assert pointer.main(["iris.pointer", "100", "100", "200", "50", "4", "Search"], tk, u) == 0
     root, canvas = tk.Tk.return_value, tk.Canvas.return_value
     root.overrideredirect.assert_called_once_with(True)  # borderless: nothing to click on the window itself
@@ -107,7 +114,7 @@ def test_main_makes_a_click_through_marker_that_closes_itself():
 def test_main_reads_a_label_with_spaces_and_clamps_negative_seconds():
     tk = fake_tk()
     argv = ["iris.pointer", "0", "0", "10", "10", "-2", "OK, got it"]
-    assert pointer.main(argv, tk, mock.MagicMock()) == 0
+    assert pointer.main(argv, tk, fake_user32()) == 0
     root = tk.Tk.return_value
     ms, close = root.after.call_args.args
     assert ms == 0 and callable(close)  # negative seconds mean: close at once, never before zero
@@ -140,3 +147,17 @@ def test_running_the_module_with_bad_numbers_exits_2_without_a_window(monkeypatc
         assert exc.code == 2
     else:
         raise AssertionError("the module did not exit")
+
+
+def test_a_control_on_a_monitor_left_of_the_primary_keeps_its_own_place():
+    # this PC: a 1920 px monitor left of the primary, so the virtual screen starts at x -1920 and y -851
+    tk = fake_tk()
+    u = fake_user32((-1920, -851, 4920, 1931))
+    assert pointer.main(["iris.pointer", "-1500", "200", "200", "50", "4", "Hier"], tk, u) == 0
+    tk.Tk.return_value.geometry.assert_called_once_with("216x98+-1508+192")  # not pinned to x 0 of the primary
+
+
+def test_without_user32_the_tk_screen_is_the_whole_screen():
+    tk = fake_tk()
+    assert pointer.main(["iris.pointer", "100", "100", "200", "50", "4", "Search"], tk, None) == 0
+    tk.Tk.return_value.geometry.assert_called_once_with("216x98+92+92")

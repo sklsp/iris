@@ -360,6 +360,7 @@ class VoiceSession:
         self.clock = clock  # time source for the transcription timing; tests pass a stepping fake
         self.last_stt_ms: int | None = None  # milliseconds of the last _transcribe, model load included
         self.on_spoken: Callable[[int | None], None] | None = None  # set by main to log the first-sound time
+        self.on_pause: Callable[[str], None] | None = None  # set by main to Agent.prefetch; gets mid-speech words
         self._frames: queue.Queue[np.ndarray] = queue.Queue(maxsize=1024)  # ~80 s, drops oldest when full
         self._stream: Any = None  # sounddevice.InputStream; opened in __enter__ (no type stubs)
         self._whisper: Any = None  # faster_whisper.WhisperModel; loaded lazily (no type stubs)
@@ -570,6 +571,9 @@ class VoiceSession:
                     return ""
                 if reflex.match(text, reflex.foreground_title) is not None:
                     return self._finish(text)  # a fixed command: run it now instead of waiting for the full silence
+                on_pause = getattr(self, "on_pause", None)  # fakes skip __init__; _finish guards heard the same way
+                if text and callable(on_pause):
+                    on_pause(text)  # first model step over what was said so far; recording carries on either way
             if time.time() - t0 > self.max_record_seconds:
                 break
         text = _strip_wake(self._transcribe(np.concatenate(chunks)))

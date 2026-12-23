@@ -1,0 +1,5 @@
+- [x] M1. M1 Agent.prefetch: the first model step before the request is final (2685 passed in 113.91s (0:01:53))
+- [x] M2. M2 voice: prefetch at the first pause (2689 passed in 109.19s (0:01:49))
+- [x] M3. M3 point_on_screen: point at what the model sees (2690 passed in 112.35s (0:01:52))
+- [x] M4. M4 bench: what prefetch saves (2691 passed in 112.52s (0:01:52))
+- [x] M5. M5 docs and changelog (2691 passed in 108.70s (0:01:48))

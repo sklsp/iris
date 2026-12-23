@@ -62,6 +62,11 @@ class Watch:
 SCREEN_TOOLS = frozenset({"click", "type_text", "press_keys", "scroll", "focus_window", "click_on_screen",
                           "close_window", "browser_click", "browser_type", "browser_scroll"})
 
+# During guide, wait_for and point_at the user is supposed to use the mouse themselves, so their movement while one of
+# these runs is expected, not a take-over: the agent disarms after such a tool ran, and only Iris's own later screen
+# calls can arm and trip the watch again.
+USER_TOOLS = frozenset({"guide", "wait_for", "point_at", "point_on_screen"})
+
 
 def cursor_pos() -> tuple[int, int]:
     """The current mouse position in physical screen pixels (GetCursorPos), the unit the mouse moves in."""

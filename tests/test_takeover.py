@@ -7,7 +7,7 @@ from typing import cast
 
 from iris.agent import Agent, Journal
 from iris.llm import LMStudio, Reply, ToolCall
-from iris.takeover import MOVE_LIMIT_PX, SCREEN_TOOLS, Watch, cursor_pos, last_input_tick
+from iris.takeover import MOVE_LIMIT_PX, SCREEN_TOOLS, USER_TOOLS, Watch, cursor_pos, last_input_tick
 from iris.tools import SAFE, TOOLS, Tool
 
 
@@ -20,6 +20,12 @@ class ScriptedLLM:
     def chat(self, messages, tools):
         self.seen.append([dict(m) for m in messages])
         return self.replies.pop(0)
+
+
+def test_the_user_tool_set_matches_the_registry():
+    """Every name in USER_TOOLS is a real tool, so a renamed or removed one cannot silently lose its disarm."""
+    for name in USER_TOOLS:
+        assert name in TOOLS
 
 
 class RecordingWatch(Watch):
@@ -201,6 +207,58 @@ def test_a_non_screen_tool_between_two_clicks_is_never_checked(tmp_path):
     assert ran == ["click", "status"]  # both run: the cursor never moved
     assert watch.checked == 1  # only the click checks; the status call is not a screen tool
     assert watch.armed == 1 and watch.disarmed == 1  # armed after the one screen tool, disarmed once at start
+
+
+def test_a_guide_with_the_user_on_the_mouse_is_not_a_takeover(tmp_path):
+    ran: list[str] = []
+    watch = RecordingWatch()
+
+    def click(**_kw):
+        ran.append("click")
+        return "clicked"
+
+    def guide(**_kw):
+        ran.append("guide")
+        watch.pos = (900, 800)  # the user moves the mouse during guide: that is what guide asks them to do
+        watch.tick += 1
+        return "guided"
+
+    agent = Agent(cast(LMStudio, ScriptedLLM(batch(("c1", "click", {"control": "Save"}), ("g1", "guide", {}),
+                                                   ("c2", "click", {"control": "Close"})), answer("done"))),
+                  lambda q: True, Journal(tmp_path / "j.jsonl"),
+                  {"click": Tool("click", "", {}, [], SAFE, click),
+                   "guide": Tool("guide", "", {}, [], SAFE, guide)}, watch=watch)
+
+    assert agent.handle("show me") == "done"  # the request finishes normally; nothing was cancelled
+    assert ran == ["click", "guide", "click"]  # both clicks run around the guide
+    events = journal_events(tmp_path)
+    assert "takeover" not in events and "cancelled" not in events  # the user's own mouse use is journaled as nothing
+
+
+def test_a_moved_mouse_around_a_non_user_tool_is_still_a_takeover(tmp_path):
+    ran: list[str] = []
+    watch = RecordingWatch()
+
+    def click(**_kw):
+        ran.append("click")
+        return "clicked"
+
+    def status(**_kw):
+        ran.append("status")
+        watch.pos = (900, 800)  # not a user tool: the movement counts against the earlier screen tool's arm()
+        watch.tick += 1
+        return "status done"
+
+    agent = Agent(cast(LMStudio, ScriptedLLM(batch(("c1", "click", {"control": "Save"}), ("s1", "status", {}),
+                                                   ("c2", "click", {"control": "Close"})))),
+                  lambda q: True, Journal(tmp_path / "j.jsonl"),
+                  {"click": Tool("click", "", {}, [], SAFE, click),
+                   "status": Tool("status", "", {}, [], SAFE, status)}, watch=watch)
+
+    assert agent.handle("save it") == ""  # the cancel answer is silence; the second click never runs
+    assert ran == ["click", "status"]
+    events = journal_events(tmp_path)
+    assert "takeover" in events and events.count("cancelled") == 1
 
 
 def test_without_a_watch_two_clicks_run(tmp_path):

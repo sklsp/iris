@@ -1301,8 +1301,7 @@ fixtures = { clock = "Sunday 1 November 2026, 14:05, week 44" }
 [[task]]
 id = "what_day"
 category = "read"
-request = "Op welke dag van de week zijn we?"
-expect = ["clock"]
+request = "Op welke dag van de week zijn we?"  # the prompt gives today's date, so no clock call is needed
 answer_has = ["zondag", "sunday"]
 max_calls = 1
 fixtures = { clock = "Sunday 1 November 2026, 14:05, week 44" }

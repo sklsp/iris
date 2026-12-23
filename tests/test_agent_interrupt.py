@@ -178,6 +178,9 @@ def test_second_prefetch_stops_the_first_streams_call(tmp_path):
 
     assert llm.closed.wait(2)  # the replaced call saw stop() and closed instead of running on
     assert not a._prefetch[2].stopped.is_set()  # the new prefetch is still live, waiting to be used
+    llm.release.set()  # end it: a thread left in its sleep loop would run on into the tests that fake time.sleep
+    a._prefetch[2].thread.join(5)
+    assert not a._prefetch[2].thread.is_alive()
 
 
 def test_cancel_ends_the_wait_on_a_prefetch_being_awaited(tmp_path):

@@ -387,9 +387,6 @@ class Agent:
             if self.watch is not None and name in SCREEN_TOOLS:
                 # a fixed-phrase screen call counts too: the next one checks against this spot and input tick
                 self.watch.arm()
-            elif self.watch is not None and name in USER_TOOLS:
-                # the user was meant to use the mouse during it; disarm so their movement does not read as a take-over
-                self.watch.disarm()
             if not result.startswith("error:"):
                 # the fixed phrases know their own language; detection alone answers short Dutch ones in English
                 answer = reflex.answer(name, result, reflex.phrase_lang(request) or self._lang)

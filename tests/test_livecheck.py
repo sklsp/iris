@@ -111,7 +111,7 @@ def test_the_fake_refuses_what_lm_studio_refuses() -> None:
     assert err2.value.code == 400
 
 
-def test_every_check_passes_again_a_validating_fake() -> None:
+def test_every_check_passes_against_a_validating_fake() -> None:
     """All four checks pass against the strict fake; one `ok` line per check, in order."""
     code, lines = livecheck.run_checks(FakeLMStudio(), clock=FakeClock())
     assert code == 0
@@ -144,9 +144,22 @@ def test_stop_check_fails_when_the_model_keeps_generating() -> None:
 def test_stop_check_fails_when_stopped_arrives_too_late() -> None:
     """(d): Stopped within 2 s more of the stop turning True; a server that takes longer fails with its seconds."""
     fake = FakeLMStudio(honors_stop=True)
-    clock = FakeClock(step=2.0)  # every read is 2 s later, so the measured wait comes out at 6.0 s
-    with pytest.raises(ValueError, match=r"Stopped came 6\.0 s after the request, beyond the 3 s budget"):
+    clock = FakeClock(step=2.0)  # every read is 2 s later, so the measured wait comes out at 4.0 s
+    with pytest.raises(ValueError, match=r"Stopped came 4\.0 s into the stream, beyond the 3 s budget"):
         livecheck.check_stop(fake, clock=clock)
+
+
+def test_stop_check_asks_for_a_long_answer_and_ignores_a_slow_start() -> None:
+    """(d): a tool call ends before the stop comes, so it must not be asked for; the first token may take long."""
+    clock = FakeClock()
+
+    class SlowStart(FakeLMStudio):
+        def chat_until(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], stop: Any) -> Reply:
+            assert tools == [] and "1500 words" in messages[0]["content"]
+            clock.value += 30.0  # the model loads or reads the prompt; no line has come yet
+            return super().chat_until(messages, tools, stop)
+
+    livecheck.check_stop(SlowStart(), clock=clock)
 
 
 def test_exit_code_1_when_a_check_fails() -> None:

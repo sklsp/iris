@@ -25,6 +25,8 @@ CLOCK_TOOL = {"type": "function",
                            "parameters": {"type": "object", "properties": {}}}}
 
 QUESTION = "Please call the clock tool now."
+# A tool call is done in a second, before a stop could end it; this answer takes far longer.
+LONG_QUESTION = "Write a story of at least 1500 words about a lighthouse keeper."
 
 
 def check_chat(llm: Any) -> None:
@@ -56,7 +58,9 @@ def check_tool_then_text(llm: Any) -> None:
 
 
 def check_stop(llm: Any, clock: Callable[[], float] = time.monotonic) -> None:
-    """(d) a stop that turns True 1 s after its first call makes chat_until raise Stopped within 2 s more."""
+    """(d) a stop that turns True 1 s into the stream makes chat_until raise Stopped within 2 s more.
+
+    The time starts at the first streamed line, so a model that is slow to begin does not fail this."""
     from iris.llm import Stopped
 
     seen: list[float] = []
@@ -68,13 +72,12 @@ def check_stop(llm: Any, clock: Callable[[], float] = time.monotonic) -> None:
             return False
         return now - seen[0] >= 1.0
 
-    started = clock()
     try:
-        llm.chat_until([{"role": "user", "content": QUESTION}], [CLOCK_TOOL], stop)
+        llm.chat_until([{"role": "user", "content": LONG_QUESTION}], [], stop)
     except Stopped:
-        waited = clock() - started
+        waited = clock() - seen[0]
         if waited > 3.0:  # 1 s until the stop turns True plus the 2 s it may still take
-            raise ValueError(f"Stopped came {waited:.1f} s after the request, beyond the 3 s budget") from None
+            raise ValueError(f"Stopped came {waited:.1f} s into the stream, beyond the 3 s budget") from None
         return
     raise ValueError("the model kept generating although stop turned True")
 

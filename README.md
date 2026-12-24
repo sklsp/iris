@@ -169,6 +169,7 @@ confirm = "important"                 # ask only before paying, sending and priv
 overlay = true                        # voice mode shows your request and the answer on screen
 tts = "piper"                         # speech: sapi (default), piper, voxcpm or kokoro
 llm_url = "http://127.0.0.1:1234/v1"  # any OpenAI-compatible server (LM Studio, Ollama, llama.cpp)
+thinking = "none"                     # how long the model thinks before each step: none, low, medium, high, default
 wakeword = "hey_jarvis"               # or "iris" to wake on the name; wake_threshold = 0.5
 silence = 1.8                         # seconds of silence that end a request; follow_up = 8
 whisper_model = "large-v3-turbo"      # speech recognition; whisper_gpu = 0 picks the GPU

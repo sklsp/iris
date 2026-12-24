@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from iris import config
+from iris.llm import THINKING
 
 WAKE_WORDS = ("hey_jarvis", "alexa", "hey_mycroft", "hey_rhasspy", "iris")  # openWakeWord built-ins, or the name
 TTS_ENGINES = ("sapi", "piper", "voxcpm", "kokoro")
@@ -73,6 +74,10 @@ FIELDS: list[dict[str, Any]] = [
      "default": "http://127.0.0.1:1234/v1", "restart": True, "env": "IRIS_LLM_URL",
      "help": "Any OpenAI-compatible server. LM Studio: http://127.0.0.1:1234/v1, Ollama: http://127.0.0.1:11434/v1, "
              "llama.cpp: http://127.0.0.1:8080/v1. Loading and unloading models works with LM Studio only."},
+    {"key": "thinking", "type": "choice", "group": "Model", "label": "Thinking before each step", "default": "none",
+     "choices": list(THINKING), "env": "IRIS_THINKING",
+     "help": "none is fastest and scores the same on qwen3.8-27b. Pick low, medium or high when your model makes "
+             "mistakes without it; default leaves it to the model. A server that does not know the option ignores it."},
     {"key": "browser_profile", "type": "text", "group": "Apps", "label": "Browser profile folder", "default": "",
      "env": "IRIS_BROWSER_PROFILE",
      "help": "The User Data folder of the Brave, Chrome or Edge Iris reads web pages in. Empty: Iris finds it."},

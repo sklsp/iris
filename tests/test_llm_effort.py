@@ -96,8 +96,17 @@ def test_a_stop_still_ends_the_stream_after_the_second_request(server):
     assert len(server["bodies"]) == 2
 
 
-def test_see_keeps_thinking(server, monkeypatch):
+def test_looking_follows_the_thinking_setting(server, monkeypatch):
     monkeypatch.setattr(llm, "effective_model", lambda: "m")
     server["text"] = "A red circle."
     assert llm.see(b"PNG", "what is it?", server["url"], 5) == "A red circle."
-    assert "reasoning_effort" not in server["bodies"][0]
+    monkeypatch.setenv("IRIS_THINKING", "default")
+    llm.see(b"PNG", "what is it?", server["url"], 5)
+    assert [b.get("reasoning_effort") for b in server["bodies"]] == ["none", None]
+
+
+@pytest.mark.parametrize(("setting", "sent"), [("low", "low"), ("HIGH", "high"), ("default", None), ("loads", "none")])
+def test_the_thinking_setting_decides_what_is_sent(server, monkeypatch, setting, sent):
+    monkeypatch.setenv("IRIS_THINKING", setting)
+    llm.LMStudio(server["url"], "m", 5).chat([], [])
+    assert server["bodies"][0].get("reasoning_effort") == sent

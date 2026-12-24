@@ -121,8 +121,18 @@ def _message_to_reply(msg: dict[str, Any], finish_reason: str | None) -> Reply:
 
 
 # How long the model thinks before a reply. Nearly every step is a plain tool call or one short sentence: on the eval
-# "none" more than halved the time per task at about the same score. see() leaves it out: it describes better with it.
-EFFORT = "none"
+# "none" more than halved the time per task at about the same score, and see() was right 78 of 78 times both ways,
+# in 2.5 s instead of 4.2.
+# Not every model does as well without it (Qwen4 35B-A3B went from 96% to 90%), so it is a setting.
+THINKING = ("none", "low", "medium", "high", "default")
+
+
+def effort() -> str | None:
+    """The reasoning_effort to send, from the `thinking` setting; None ("default") leaves it to the model."""
+    level = config.setting("IRIS_THINKING", "thinking", "none").lower()
+    if level not in THINKING:
+        return "none"
+    return None if level == "default" else level
 
 
 def _open(url: str, body: dict[str, Any], timeout: float, effort: str | None = None) -> Any:
@@ -159,7 +169,12 @@ class LMStudio:
         # Qwen reasons before it acts: 1500 to 2500 tokens on an open request, so 4096 cut some replies off.
         body = {"model": self._model(), "messages": messages, "tools": tools, "temperature": 0.3, "max_tokens": 8192,
                 **extra}
-        return _open(self.url, body, self.timeout, EFFORT)
+        return _open(self.url, body, self.timeout, effort())
+
+    def warm(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
+        """Let the server read this conversation into its cache; the one token it answers with is thrown away."""
+        with self._request(messages, tools, max_tokens=1) as r:
+            r.read()
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
         """One round trip with the model; its text and any tool calls come back as a Reply."""
@@ -234,7 +249,7 @@ LOCATE_PROMPT = ("This is a screenshot of the user's Windows screen. Where is th
 
 def see(png: bytes, question: str, base_url: str = BASE_URL, timeout: float = 300) -> str:
     """Ask the current model a question about a PNG; the model must be able to read images."""
-    return _vision(png, SEE_PROMPT + question, base_url, timeout)
+    return _vision(png, SEE_PROMPT + question, base_url, timeout, effort())
 
 
 def locate(png: bytes, target: str, base_url: str = BASE_URL, timeout: float = 300) -> str:

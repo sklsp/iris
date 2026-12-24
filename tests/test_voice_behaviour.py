@@ -252,6 +252,50 @@ def test_voice_listen_returns_empty_string_when_no_audio_arrived(monkeypatch):
     assert built[0].transcribed == []  # nothing to transcribe
 
 
+# --- VoiceSession: loading Whisper early -------------------------------------
+
+
+def test_a_request_waits_for_the_whisper_that_is_already_loading(monkeypatch):
+    import iris.voice as v
+
+    gate, loads = threading.Event(), []
+
+    def load(name, device):
+        loads.append(name)
+        assert gate.wait(5)
+        return _FakeWhisperModel(name)
+
+    monkeypatch.setattr(v, "_whisper_model", load)
+    s = VoiceSession(speaker=cast(Speaker, _StubSpeaker()))
+    s.load_whisper()
+    threading.Timer(0.1, gate.set).start()
+    assert s._transcribe(np.zeros(FRAME, dtype="float32")) == "one two"
+    s.load_whisper()  # the next wake word: it is there already
+    assert len(loads) == 1
+
+
+def test_a_whisper_that_fails_to_load_early_is_reported_by_the_request(monkeypatch):
+    import iris.voice as v
+
+    loaders: list[threading.Thread] = []
+    loud: list[object] = []
+
+    def load(name, device):
+        loaders.append(threading.current_thread())
+        raise RuntimeError("no CUDA")
+
+    monkeypatch.setattr(v, "_whisper_model", load)
+    monkeypatch.setattr(threading, "excepthook", loud.append)  # where a thread's own traceback would go
+    s = VoiceSession(speaker=cast(Speaker, _StubSpeaker()))
+    s.load_whisper()
+    with pytest.raises(RuntimeError, match="no CUDA"):
+        s._transcribe(np.zeros(FRAME, dtype="float32"))
+    for thread in loaders:
+        if thread is not threading.current_thread():
+            thread.join(5)
+    assert loud == []
+
+
 # --- VoiceSession stream lifecycle --------------------------------------------
 
 
@@ -450,6 +494,8 @@ def test_next_command_stops_at_the_hard_cap_even_while_speech_continues(monkeypa
             with contextlib.suppress(queue.Full):  # consumer is keeping up; nothing to drop on the test side
                 s._frames.put_nowait(np.full(FRAME, 0.3, dtype="float32"))
 
+    woken: list[bool] = []
+    s.on_wake = lambda: woken.append("audio" not in captured)  # main sets this to Agent.warm
     t = threading.Thread(target=feeder, daemon=True)
     t.start()
     try:
@@ -457,6 +503,7 @@ def test_next_command_stops_at_the_hard_cap_even_while_speech_continues(monkeypa
     finally:
         stop.set()
         t.join(timeout=5)
+    assert woken == [True]  # once, before anything was recorded or transcribed
     assert "You: capped" in capsys.readouterr().out  # the user sees what Iris heard
 
     audio = captured["audio"]
@@ -632,3 +679,15 @@ def test_module_level_speak_creates_and_caches_a_speaker(monkeypatch):
     assert v.speak("again") is True
     assert v._speaker is first  # created once, reused afterwards
     assert said == ["hello", "again"]
+
+
+@pytest.mark.parametrize(("answer", "spoken"), [
+    ("**qwen3.8-27b** staat klaar in `site.pptx`.", "qwen3.8-27b staat klaar in site.pptx."),
+    ("3 * 4 * 5 is 60, 2 ** 3 is 8.", "3 * 4 * 5 is 60, 2 ** 3 is 8."),
+])
+def test_bold_and_code_marks_are_not_read_out(monkeypatch, answer, spoken):
+    said: list[str] = []
+    speaker = Speaker(engine="sapi")
+    monkeypatch.setattr(speaker, "_speak_sapi", said.append)
+    speaker.speak(answer)
+    assert said == [spoken]

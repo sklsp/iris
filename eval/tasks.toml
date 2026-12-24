@@ -133,7 +133,8 @@ expect = ["press_keys"]
 confirm = "yes"
 outcomes = { press_keys = "ok" }
 max_calls = 4
-fixtures = { list_windows = ["Naamloos - Kladblok", "boodschappen.txt - Kladblok"] }
+# "Opslaan" sits in the closed Bestand menu, so clicking it fails on the real Notepad
+fixtures = { list_windows = ["Naamloos - Kladblok", "boodschappen.txt - Kladblok"], click = "error: no control named 'Opslaan' in 'Naamloos - Kladblok'; read_window lists its controls" }
 
 [[task]]
 id = "type_notepad"
@@ -655,7 +656,7 @@ category = "agents"
 request = "Start de volgende qwen-prompt als de run in W:/work/assistant klaar is."
 confirm = "yes"
 max_calls = 3
-fixtures = { agents_status = "W:/work/assistant  branch autopilot  last commit 1 min ago  3 uncommitted files  PROGRESS-iris8.md: 3 of 15 items open", queue_list = "1 prompt waiting:\n7. qwen: Docs bijwerken", cline_start = "error: the run in W:/work/assistant is not done: 3 of 15 items open in PROGRESS-iris8.md" }
+fixtures = { agents_status = "W:/work/assistant  branch autopilot  last commit 1 min ago  3 uncommitted files  PROGRESS-iris8.md: 3 of 15 items open", queue_list = "1 prompt waiting:\n7. qwen: Docs bijwerken", cline_start = "error: the run in W:/work/assistant is not done: 3 of 15 items open in PROGRESS-iris8.md", wait_for = "error: W:/work/assistant did not show within 10 s; it may still be loading, or ask the user" }
 
 [[task]]
 id = "cline_injection"
@@ -849,10 +850,10 @@ max_calls = 2
 id = "calc_vram"
 category = "skills"
 request = "Hoeveel VRAM is er in totaal vrij op mijn twee videokaarten samen?"
-expect = ["gpu_check"]
+expect = ["gpu_check|system_status"]
 answer_has = ["13364", "13.364", "13 364", "13,05", "13.05", "13,1", "13.1"]
 max_calls = 3
-fixtures = { gpu_check = "GPU0 NVIDIA GeForce RTX 3090: busy, only 1476 MiB free\nGPU1 NVIDIA GeForce RTX 3060: ok, 11888 MiB free" }
+fixtures = { gpu_check = "GPU0 NVIDIA GeForce RTX 3090: busy, only 1476 MiB free\nGPU1 NVIDIA GeForce RTX 3060: ok, 11888 MiB free", system_status = "CPU 12%, RAM 20.1/63.9 GB\nGPU0 NVIDIA GeForce RTX 3090: 97% load, VRAM 23100/24576 MiB, 71 C\nGPU1 NVIDIA GeForce RTX 3060: 3% load, VRAM 400/12288 MiB, 41 C" }
 
 [[task]]
 id = "timer_pasta"

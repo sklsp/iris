@@ -17,7 +17,12 @@ can interrupt speech even while Iris is talking.
 2. **Recording and speech recognition.** After the wake word, `_record` records until silence follows
    speech (1.8 s by default: `SILENCE_SECONDS`, set with `silence` in config.toml or IRIS_SILENCE) or a
    hard cap, faster-whisper transcribes the audio, and `_strip_wake` removes the wake phrase from the
-   transcript. The loop writes an `stt` journal line with how long recognition took.
+   transcript. It transcribes at each 0.5 s pause already; when nobody spoke after the last one, that
+   transcript is the request and no second pass runs. As recording starts, `load_whisper` loads the speech model the first time and `Agent.warm` has the model server read the prompt, the tools and the
+   conversation so far (one token, thrown away), so the first request after a start or a model load does not
+   pay for that. Every model call waits until the one before it has ended (`AHEAD_SECONDS` at most): the server
+   keeps a prompt in the slot that read it, and a call sent while that slot is busy reads everything again. A dropped call counts as ended 0.25 s after its
+   connection closed (`SLOT_SECONDS`), because LM Studio needs up to 0.1 s to free the slot. The loop writes an `stt` journal line with how long recognition took.
 3. **The agent loop.** The transcript goes to `Agent.handle` in `iris/agent.py`, which runs up to 30
    steps (`MAX_STEPS`). Before any model call it checks `iris/reflex.py`: a request that is exactly one of
    the fixed phrases ("what time is it", "scroll down") runs that safe tool at once and answers from its
@@ -29,7 +34,9 @@ can interrupt speech even while Iris is talking.
    in `TOOLS`, and `Tool.tier_for` can escalate it based on the arguments. `never` is refused out loud,
    `confirm` asks first (one yes covers the other clicks in that window for the rest of the request),
    `safe` runs at once. The result goes back into the conversation and the loop continues.
-5. **The answer and speech output.** The answer is printed and spoken by `speak_async`, which uses the
+   When a call gives the same result twice in one request, a line after that result (`SAME_ANSWER`) tells the
+   model to stop asking and answer; screen calls such as scrolling only count when they failed the same way.
+  5. **The answer and speech output.** The answer is printed and spoken by `speak_async`, which uses the
    best engine available: VoxCPM2 (in its own process, see `iris/voxcpm_worker.py`), Piper, Kokoro or
    Windows SAPI as the fallback. A wake word during the speech stops it (barge-in) and the next request
    is recorded straight away; a question within 8 s of an answer needs no wake word at all
@@ -158,7 +165,7 @@ The speed work is fourteen small paths, all covered by tests:
 - The model can start its first step before the request is final: `Agent.prefetch` (`iris/agent.py`) runs one chat over the words said so far in a thread, and `handle` reuses that reply when the same words arrive over an untouched conversation; voice mode hands every mid-sentence pause to it through `VoiceSession.on_pause`, wired in `iris/__main__.py`.
 - In voice and text mode every request tells the model which window is in front (`Agent(context=True)` in `iris/__main__.py`): the words get one line `(window in front: <title>)`, so "close this" or "what does this say" needs no `list_windows`. Iris's own windows never count, and the eval and the bench run without it, so their fixtures never depend on what is open. Every request also gets `(this request is in English)`, or its own language, when a few common words make that sure (`_language_line`); otherwise the line is left out.
 - Model calls stream and can be stopped mid-thought: `LMStudio.chat_until` (`iris/llm.py`) reads the server-sent events line by line and checks a stop flag before every line; closing the connection is what makes LM Studio stop generating, so no tokens are wasted after a cancel. `Call.wait` (`iris/agent.py`) waits for it in 0.05 s steps and returns None on cancel: setting the agent's cancel (the overlay's Cancel button) ends any request at once instead of after the whole call, and the journal logs the request as `cancelled`.
-- The model answers without thinking first: `chat`, `chat_until` and `locate` send `reasoning_effort: "none"` (`EFFORT` in `iris/llm.py`), and a server that answers HTTP 400 to that is asked once more without it. `see` still lets it think: descriptions come out better.
+- The model answers without thinking first: by default `chat` and `chat_until` send `reasoning_effort: "none"` (`effort()` in `iris/llm.py`, the `thinking` setting), and a server that answers HTTP 400 to that is asked once more without it. `see` follows the same setting (78 of 78 questions about six drawn screens right with and without thinking); `locate` always sends "none".
 - A dropped prefetch stops generating instead of running on: when its reply will never be used (a miss, a reflex answer, a second prefetch or a cancel), `Call.stop` (`iris/agent.py`) sets that streamed call's stop flag; setting it while no stream runs does nothing, which is what keeps a miss or a reflex answer from leaving the model still generating on the server.
 
 Four safe tools show and wait instead of acting: `guide` teaches a few clicks by marking one control at a time and waiting until the window changes (the user did that step; a tooltip, an Alt-Tab or another app's new title does not count) or the user cancels (`tools.cancelled`, the agent's cancel flag) before marking the next; `wait_for` waits until a window or some text is there, `point_at` draws a click-through marker around one control so you can see where to click (the separate process in `iris/pointer.py`, started with Popen and never waited on, laid out on the whole virtual screen so a monitor left of the primary works too), and `point_on_screen` finds a target by the model's eyes like `click_on_screen` but only shows it with that same marker for 1 to 15 seconds instead of clicking, so you can see what Iris sees (`iris/desktop.py`).

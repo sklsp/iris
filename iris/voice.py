@@ -360,6 +360,7 @@ class VoiceSession:
         self.clock = clock  # time source for the transcription timing; tests pass a stepping fake
         self.last_stt_ms: int | None = None  # milliseconds of the last _transcribe, model load included
         self.on_spoken: Callable[[int | None], None] | None = None  # set by main to log the first-sound time
+        self.on_wake: Callable[[], None] | None = None  # set by main; runs as recording starts
         self.on_pause: Callable[[str], None] | None = None  # set by main to Agent.prefetch; gets mid-speech words
         self._frames: queue.Queue[np.ndarray] = queue.Queue(maxsize=1024)  # ~80 s, drops oldest when full
         self._stream: Any = None  # sounddevice.InputStream; opened in __enter__ (no type stubs)
@@ -536,15 +537,18 @@ class VoiceSession:
         """The wake word was already heard (barge-in); record and transcribe what follows."""
         if self.cancelled.is_set():  # a confirm question the user cancelled: no answer to wait for
             return ""
+        on_wake = getattr(self, "on_wake", None)  # fakes skip __init__
+        if callable(on_wake):
+            on_wake()  # the model reads its prompt while the user speaks; does nothing in the middle of a request
         print("Listening...")
         self.overlay.send("listening")
         self._drain()  # drop the wake word itself so it does not end up in the transcript
         return self._record([])
 
     def _record(self, chunks: list[np.ndarray]) -> str:
-        """Record until 1.2 s of silence follows speech (or a hard cap), then transcribe without the wake phrase. A
-        fixed command is recognised at its first pause of EARLY_SECONDS and runs straight away; anything else keeps
-        recording to that full silence."""
+        """Record until `silence_seconds` of silence follow speech (or a hard cap); returns the words without the wake
+        phrase. The words are transcribed at each pause of EARLY_SECONDS: a fixed command runs straight away, anything
+        else keeps recording to the full silence. When nobody spoke after that pause its transcript is the request."""
         import numpy as np
 
         # once someone talks, half the speech threshold still counts as talking: soft words keep the recording going
@@ -553,7 +557,7 @@ class VoiceSession:
         for frame in chunks:
             det.feed(frame)
         t0 = time.time()
-        tried_at_pause = False  # at most one early transcription per pause; talking again re-arms it
+        early: str | None = None  # what was said up to this pause; None before one and once talking goes on
         while True:
             frame = self._frame()  # every 80 ms, so a cancel ends the recording at once
             if self.cancelled.is_set():
@@ -563,10 +567,9 @@ class VoiceSession:
                 break
             silent = det.silent_seconds
             if silent < EARLY_SECONDS:
-                tried_at_pause = False  # talking again: this is no pause, so a later one may try once more
-            elif not tried_at_pause:
-                tried_at_pause = True  # transcribe this pause once and check it against the fixed phrases
-                text = _strip_wake(self._transcribe(np.concatenate(chunks)))
+                early = None  # talking again: this is no pause, so a later one may try once more
+            elif early is None:  # transcribe this pause once and check it against the fixed phrases
+                early = text = _strip_wake(self._transcribe(np.concatenate(chunks)))
                 if self.cancelled.is_set():  # cancelled while Whisper was busy with this pause
                     return ""
                 if reflex.match(text, reflex.foreground_title) is not None:
@@ -576,6 +579,8 @@ class VoiceSession:
                     on_pause(text)  # first model step over what was said so far; recording carries on either way
             if time.time() - t0 > self.max_record_seconds:
                 break
+        if early:  # only silence came after it: a second pass gives the same words and costs up to 4 s on a CPU
+            return self._finish(early)
         text = _strip_wake(self._transcribe(np.concatenate(chunks)))
         if self.cancelled.is_set():  # cancelled while Whisper was busy
             return ""
@@ -648,14 +653,30 @@ class VoiceSession:
                 self._wake_seen = True
                 stop.set()
 
+    _whisper_lock = threading.Lock()  # the first request may ask for the model while load_whisper still loads it
+
+    def _whisper_ready(self) -> Any:
+        with self._whisper_lock:
+            if self._whisper is None:
+                self._whisper = _whisper_model(self.whisper_name, WHISPER_DEVICE)
+            return self._whisper
+
+    def load_whisper(self) -> None:
+        """Start loading the speech model in the background, so its 3 s fall while the first request is spoken. It is
+        not loaded before the first wake word, because it takes GPU memory."""
+        def run() -> None:
+            with contextlib.suppress(Exception):  # _transcribe loads it again and reports what is wrong
+                self._whisper_ready()
+
+        if self._whisper is None:
+            threading.Thread(target=run, daemon=True).start()
+
     def _transcribe(self, audio: np.ndarray) -> str:
         """Speech to text. The whole call is timed into last_stt_ms (the first one includes loading the model,
         which is real waiting time too), so a turn's journal can show where speech recognition spent its time."""
 
         t0 = self.clock()
-        if self._whisper is None:
-            self._whisper = _whisper_model(self.whisper_name, WHISPER_DEVICE)
-        segments, _ = self._whisper.transcribe(audio, vad_filter=True)
+        segments, _ = self._whisper_ready().transcribe(audio, vad_filter=True)
         text = " ".join(s.text.strip() for s in segments).strip()
         self.last_stt_ms = round((self.clock() - t0) * 1000)
         return text
@@ -951,6 +972,7 @@ class Speaker:
     def speak(self, text: str, stop_event: threading.Event | None = None) -> bool:
         """Print the answer and speak it with the best engine available; True unless a wake word cut it short."""
         print(f"Iris: {text}")
+        text = re.sub(r"(\*\*|`)(.+?)\1", r"\2", text)  # now and then the model still writes **bold** or `code`
         self.last_first_sound_ms = None  # this answer's first sound is not known yet
         self._speak_t0 = self.clock()
         if self.engine == "voxcpm" and self._vox is not None:

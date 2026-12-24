@@ -85,21 +85,30 @@ def test_a_reflex_at_the_first_pause_ends_the_recording_early(monkeypatch):
 
 def test_a_pause_that_is_not_a_reflex_keeps_recording_to_the_full_silence(monkeypatch):
     frames = [VOICE] + [SILENCE] * 23  # "pauze de muziek" is not a fixed phrase, so recording carries on
-    session, calls, _sent, _heard = _session(monkeypatch, ["pauze de muziek", "en morgen?"], frames)
+    session, calls, sent, heard = _session(monkeypatch, ["pauze de muziek"], frames)
 
-    assert session._record([]) == "en morgen?"  # the transcript of the whole utterance ends it
-    assert calls[0] == 8 * FRAME  # one early transcription at the pause past EARLY_SECONDS...
-    assert calls[1] == 24 * FRAME  # ...then the normal end over speech + all 23 silent frames: two in total
+    assert session._record([]) == "pauze de muziek"
+    assert calls == [8 * FRAME]  # nobody spoke after the pause, so its transcript is the request: no second pass
+    assert session._frames.empty()  # but all 23 silent frames were waited for
+    assert sent == [("heard", "pauze de muziek")] and heard == ["pauze de muziek"]
 
 
 def test_two_pauses_give_two_early_transcriptions(monkeypatch):
     frames = [VOICE, *[SILENCE] * 7, VOICE, *[SILENCE] * 23]  # a pause, more speech, then the final silence
-    session, calls, _sent, _heard = _session(monkeypatch, ["nee", "misschien", "en morgen?"], frames)
+    session, calls, _sent, _heard = _session(monkeypatch, ["en", "en morgen?"], frames)
 
-    assert session._record([]) == "en morgen?"
-    assert calls[0] == 8 * FRAME  # first pause: one early transcription over speech + 7 silent frames...
-    assert calls[1] == 16 * FRAME  # second pause: one more, over both bursts and their silences...
-    assert calls[2] == 32 * FRAME  # ...and the normal end. Two pauses meant two early transcriptions, not zero
+    assert session._record([]) == "en morgen?"  # the last pause holds everything that was said
+    assert calls == [8 * FRAME, 16 * FRAME]  # speech + 7 silent frames, then both bursts and their silences
+
+
+def test_a_request_cut_off_while_talking_is_transcribed_whole(monkeypatch):
+    frames = [VOICE, *[SILENCE] * 7, VOICE, VOICE]  # the hard cap falls during the speech after a pause
+    session, calls, _sent, _heard = _session(monkeypatch, ["en", "en morgen"], frames)
+    clock = iter([0.0] * 9 + [31.0] * 5)
+    monkeypatch.setattr("iris.voice.time.time", lambda: next(clock))
+
+    assert session._record([]) == "en morgen"
+    assert calls == [8 * FRAME, 9 * FRAME]
 
 
 def test_cancel_during_the_early_transcription_returns_nothing(monkeypatch):
@@ -134,13 +143,13 @@ def test_cancel_during_the_early_transcription_returns_nothing(monkeypatch):
 
 def test_a_non_reflex_pause_notifies_on_pause_once_and_recording_goes_on(monkeypatch):
     frames = [VOICE] + [SILENCE] * 23
-    session, calls, _sent, _heard = _session(monkeypatch, ["pauze de muziek", "en morgen?"], frames)
+    session, calls, _sent, _heard = _session(monkeypatch, ["pauze de muziek"], frames)
     pauses: list[str] = []
     session.on_pause = pauses.append  # main sets this to Agent.prefetch
 
-    assert session._record([]) == "en morgen?"  # the recording still ends on the full transcript
+    assert session._record([]) == "pauze de muziek"  # the same words, so the early model step is always reused
     assert pauses == ["pauze de muziek"]  # one notification, with exactly the words heard at that pause
-    assert calls[0] == 8 * FRAME and calls[1] == 24 * FRAME  # both transcriptions of the plain path still ran
+    assert calls == [8 * FRAME]
 
 
 def test_a_reflex_pause_never_notifies_on_pause(monkeypatch):

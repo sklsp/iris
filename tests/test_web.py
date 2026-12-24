@@ -1,6 +1,8 @@
 """Tests for iris.web.http_get with a fake urlopen (no network)."""
 
 import io
+import subprocess
+import sys
 import urllib.error
 import urllib.request
 from http.client import HTTPMessage
@@ -553,3 +555,17 @@ def test_web_read_other_http_errors_are_plain(monkeypatch):
     monkeypatch.setattr(web, "http_get", boom)
     assert tools.web_read("http://example.com/broken") == "error: HTTP Error 500: Server Error"
 
+
+def test_the_first_web_request_of_a_process_needs_no_other_module_to_load_urllib():
+    code = ("from iris import web\n"
+            "class Opener:\n"
+            "    def open(self, request, timeout):\n"
+            "        raise OSError('asked for ' + request.full_url)\n"
+            "web._resolve = lambda host: ['93.184.215.14']\n"
+            "web._opener = Opener\n"
+            "try:\n"
+            "    web.http_get('https://example.com/x')\n"
+            "except OSError as exc:\n"
+            "    print(exc)\n")
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert run.stdout.strip() == "asked for https://example.com/x", run.stderr

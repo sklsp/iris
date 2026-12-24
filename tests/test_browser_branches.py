@@ -618,3 +618,36 @@ def test_without_a_setting_the_three_browsers_are_tried_under_localappdata(tmp_p
     ]
 
 
+@pytest.mark.parametrize("voice_mode", [False, True])
+def test_a_search_does_not_wait_again_for_an_allow_question_nobody_answered(monkeypatch, voice_mode):
+    asked = []
+
+    def ignored(url, handshake=60):
+        asked.append(handshake)
+        raise browser.BrowserError("could not reach the browser")
+
+    monkeypatch.setattr(browser, "_ws_url", lambda: "ws://127.0.0.1:9/devtools/browser/x")
+    monkeypatch.setattr(browser, "Connection", ignored)
+    monkeypatch.setattr(browser, "WATCH_WAIT", 0.0)
+    if voice_mode:
+        browser._watching.set()
+    with pytest.raises(browser.BrowserError):
+        browser.search("eerste")
+    with pytest.raises(browser.BrowserError, match="a moment ago"):
+        browser.search("tweede")
+    assert asked == ([] if voice_mode else [browser.ASK_WAIT])
+    with pytest.raises(browser.BrowserError, match="not connected yet" if voice_mode else "could not reach"):
+        browser.browser_read()  # the user may have clicked by now, and this has no fallback: it does ask again
+    monkeypatch.setattr(browser, "_quiet_until", 0.0)  # two minutes later
+    with pytest.raises(browser.BrowserError, match="not connected yet" if voice_mode else "could not reach"):
+        browser.search("derde")
+
+
+def test_a_closed_browser_is_no_unanswered_question(monkeypatch):
+    def closed():
+        raise browser.BrowserError("closed")
+
+    monkeypatch.setattr(browser, "_ws_url", closed)
+    for _ in range(2):  # it answers at once, so the next search simply looks again
+        with pytest.raises(browser.BrowserError, match="closed"):
+            browser.search("iets")

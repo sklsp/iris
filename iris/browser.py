@@ -121,21 +121,30 @@ _last: dict[int, dict[str, str]] = {}  # number -> item of the last list Iris re
 _last_tab: list[str] = []  # the DevTools session of the tab that list came from; empty when it came from text
 _watching = threading.Event()  # voice mode: watch() connects, so a request never waits on the browser's question
 WATCH_WAIT = 5.0  # seconds a request waits for watch() to have the connection
+ASK_WAIT = 20.0  # seconds a request waits for the user to click Allow when nothing connected beforehand
+QUIET_SECONDS = 120.0  # after an Allow question nobody answered, a search goes straight to its fallback this long
+_quiet_until = 0.0
 ASKS = "Brave asks whether Iris may control it. Click Allow in Brave."
 
 
 def _connect() -> Connection:
-    global _conn
+    global _conn, _quiet_until
     if _conn is None:
         if _watching.is_set():
             deadline = time.perf_counter() + WATCH_WAIT
             while _conn is None and time.perf_counter() < deadline:
                 time.sleep(0.1)
             if _conn is None:
+                _quiet_until = time.monotonic() + QUIET_SECONDS
                 raise BrowserError("the browser is not connected yet: open Brave, and click Allow when it asks "
                                    "whether Iris may control it")
             return _conn
-        _conn = Connection(_ws_url())
+        url = _ws_url()
+        try:
+            _conn = Connection(url, handshake=ASK_WAIT)
+        except BrowserError:
+            _quiet_until = time.monotonic() + QUIET_SECONDS
+            raise
         _sessions.clear()
     return _conn
 
@@ -517,6 +526,8 @@ def search(query: str, max_results: int = 5, wait: float = 8) -> list[dict[str, 
     closed afterwards. A search engine that asks for a human check raises BrowserError: Iris never solves those."""
     from urllib.parse import quote_plus
 
+    if _conn is None and time.monotonic() < _quiet_until:
+        raise BrowserError("nobody answered the browser's Allow question a moment ago")
     target = _call("Target.createTarget", {"url": SEARCH_URL.format(q=quote_plus(query)), "background": True})
     tid = target["targetId"]
     try:

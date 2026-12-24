@@ -182,7 +182,11 @@ def _get_json(url: str) -> Any:
 
 def comfy_status() -> str:
     """Whether ComfyUI is running on this PC, its version and how many jobs are running and waiting."""
+    from iris import dashboard
+
     base = os.environ.get("IRIS_COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+    if dashboard._nothing_listens(base):  # Windows takes 2 s to say that itself
+        return "ComfyUI is not running."
     try:
         stats = _get_json(base + "/system_stats")
         queue = _get_json(base + "/queue")

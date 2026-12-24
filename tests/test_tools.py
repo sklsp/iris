@@ -413,6 +413,12 @@ def test_comfy_status_when_not_running(monkeypatch):
     assert tools.comfy_status() == "ComfyUI is not running."
 
 
+def test_comfy_status_probes_the_port_before_a_slow_request(monkeypatch):
+    monkeypatch.setattr("iris.dashboard._nothing_listens", lambda url: url == "http://127.0.0.1:8188")
+    monkeypatch.setattr(tools, "_get_json", lambda url: pytest.fail("asked a closed port"))
+    assert tools.comfy_status() == "ComfyUI is not running."
+
+
 def test_comfy_status_default_urls(monkeypatch):
     urls = []
 

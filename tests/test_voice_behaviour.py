@@ -274,22 +274,26 @@ def test_a_request_waits_for_the_whisper_that_is_already_loading(monkeypatch):
     assert len(loads) == 1
 
 
-@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 def test_a_whisper_that_fails_to_load_early_is_reported_by_the_request(monkeypatch):
     import iris.voice as v
 
-    tried = threading.Event()
+    loaders: list[threading.Thread] = []
+    loud: list[object] = []
 
     def load(name, device):
-        tried.set()
+        loaders.append(threading.current_thread())
         raise RuntimeError("no CUDA")
 
     monkeypatch.setattr(v, "_whisper_model", load)
+    monkeypatch.setattr(threading, "excepthook", loud.append)  # where a thread's own traceback would go
     s = VoiceSession(speaker=cast(Speaker, _StubSpeaker()))
     s.load_whisper()
-    assert tried.wait(5)
     with pytest.raises(RuntimeError, match="no CUDA"):
         s._transcribe(np.zeros(FRAME, dtype="float32"))
+    for thread in loaders:
+        if thread is not threading.current_thread():
+            thread.join(5)
+    assert loud == []
 
 
 # --- VoiceSession stream lifecycle --------------------------------------------

@@ -194,5 +194,7 @@ def test_a_stuck_call_does_not_block_every_later_request(tmp_path, monkeypatch):
     llm = WarmLLM()
     agent = make(tmp_path, llm)
     agent.warm()
+    start = time.monotonic()
     assert agent.handle("doe iets") == "Klaar."  # the gate is still closed
+    assert time.monotonic() - start < 2
     llm.gate.set()

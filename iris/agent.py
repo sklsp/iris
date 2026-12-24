@@ -77,8 +77,6 @@ MAX_HISTORY_CHARS = 40_000
 MAX_RESULT_CHARS = 24_000  # one tool result: a long window or page must not fill the model's context on its own
 OUT_OF_STEPS = ("You have used all your steps for this request. Do not call tools. Answer now, in the language of the "
                 "request, with what you found so far, and say in one sentence what is still left to do.")
-SAME_ANSWER = ("\n(The same answer as the last time you asked, so asking again will not help. Tell the user now what "
-               "you know and what is still left to do.)")
 _ITEM_LINE = re.compile(r"\[\d+\] ")
 _WRAPPER_TAG = re.compile(r"<\s*/?\s*untrusted_data[^>]*>", re.I)
 
@@ -481,7 +479,6 @@ class Agent:
             if not use_pf:
                 pf[2].stop()  # a miss: end its call instead of leaving it running on the server
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
-        answers: dict[str, str] = {}  # each call of this request with its last result, to notice going in circles
         retried = False  # a refused request drops the older turns once and tries again before giving up
         for _ in range(MAX_STEPS):
             if self.cancel.is_set():
@@ -526,7 +523,6 @@ class Agent:
                 return reply.text
             batch_failed = False  # an error/refused/declined result stops the rest of this reply's calls
             for call in reply.calls:
-                same = False
                 if self.cancel.is_set():
                     result = "cancelled by the user"  # cancelled while tools were running: none of them run
                 elif batch_failed:
@@ -553,10 +549,6 @@ class Agent:
                     # one entry per call; the request's timing keeps only its slowest, so this makes each tool visible
                     self.journal.log(event="tool_timing", tool=call.name, ms=round(elapsed * 1000))
                     batch_failed = result.startswith(("error:", "refused:", "declined:"))
-                    key = f"{call.name} {json.dumps(call.args, sort_keys=True)}"
-                    # pressing Tab or scrolling twice is normal: a screen call only counts when it failed the same way
-                    same = answers.get(key) == result and (batch_failed or call.name not in SCREEN_TOOLS)
-                    answers[key] = result
                     if self.watch is not None and call.name in SCREEN_TOOLS:
                         # arm after every screen tool that ran; the next one checks against this spot and input tick
                         self.watch.arm()
@@ -564,8 +556,7 @@ class Agent:
                         # guide, wait_for and point_at expect the user's own mouse use: disarm so their movement does
                         # not read as a take-over against the screen tool that armed the watch before it
                         self.watch.disarm()
-                msg = {"role": "tool", "tool_call_id": call.id,
-                       "content": _wrap(result) + (SAME_ANSWER if same else "")}
+                msg = {"role": "tool", "tool_call_id": call.id, "content": _wrap(result)}
                 if call.name.startswith("browser_"):
                     for old, text in pages:
                         old["content"] = _wrap(_older_page(text))

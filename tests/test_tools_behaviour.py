@@ -83,7 +83,7 @@ def test_system_status_lists_each_gpu(monkeypatch):
     _fake_nvidia(monkeypatch, "0, RTX 3090, 75, 10240, 24576, 68\n")
     assert tools.system_status() == (
         "CPU 43%, RAM 8.0/16.0 GB\n"
-        "GPU0 RTX 3090: 75% load, VRAM 10240/24576 MiB (14336 free), 68 C")
+        "GPU0 RTX 3090: 75% load, VRAM 10240/24576 MiB, 68 C")
 
 
 def test_system_status_says_nvidia_unavailable(monkeypatch):

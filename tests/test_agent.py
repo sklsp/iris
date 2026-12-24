@@ -5,7 +5,7 @@ from typing import cast
 
 import pytest
 
-from iris.agent import MAX_HISTORY_CHARS, MAX_STEPS, SAME_ANSWER, Agent, Journal, _describe, _wrap, system_prompt
+from iris.agent import MAX_HISTORY_CHARS, MAX_STEPS, Agent, Journal, _describe, _wrap, system_prompt
 from iris.llm import LMStudio, Reply, ToolCall
 from iris.policy import _click_tier
 from iris.tools import CONFIRM, NEVER, SAFE, TOOLS, Tool
@@ -940,44 +940,3 @@ def test_the_prompt_never_empties_a_whole_drive_on_one_request(monkeypatch):
         prompt = system_prompt("Jay")
         assert "Never empty a whole drive or folder" in prompt
         assert "trash only items Jay names" in prompt
-
-
-def _tool_messages(llm):
-    return [m["content"] for m in llm.seen[-1] if m["role"] == "tool"]
-
-
-def test_the_same_answer_twice_tells_the_model_to_stop_asking(tmp_path):
-    llm = ScriptedLLM(call("status"), call("status"), answer("Nog bezig."), call("status"), answer("Nog steeds."))
-    a = agent(tmp_path, llm, [])
-    a.handle("is de run klaar?")
-    first, second = _tool_messages(llm)
-    assert not first.endswith(SAME_ANSWER)
-    assert second.endswith("</untrusted_data>" + SAME_ANSWER)  # Iris's own words, so outside the untrusted data
-    a.handle("en nu?")  # a new request may ask again
-    assert not _tool_messages(llm)[-1].endswith(SAME_ANSWER)
-
-
-def test_another_answer_or_other_arguments_is_no_repeat(tmp_path):
-    results = iter(["3 open", "2 open", "2 open"])
-    tools = {"look": Tool("look", "", {"at": {"type": "string"}}, [], SAFE, lambda at="": next(results))}
-    llm = ScriptedLLM(call("look"), call("look"), call("look", at="b"), answer("Klaar."))
-    Agent(cast("LMStudio", llm), lambda q: True, Journal(tmp_path / "j.jsonl"), tools).handle("kijk")
-    assert not any(m.endswith(SAME_ANSWER) for m in _tool_messages(llm))
-
-
-def test_a_screen_call_counts_as_a_repeat_only_when_it_failed_the_same_way(tmp_path):
-    for result, noted in (("clicked", False), ("error: no control named 'Save'", True)):
-        tools = {"click": Tool("click", "", {}, [], SAFE, lambda _r=result, **kw: _r)}
-        llm = ScriptedLLM(call("click"), call("click"), answer("Klaar."))
-        Agent(cast("LMStudio", llm), lambda q: True, Journal(tmp_path / "j.jsonl"), tools).handle("klik")
-        assert _tool_messages(llm)[1].endswith(SAME_ANSWER) is noted
-
-
-def test_a_skipped_call_is_never_a_repeat(tmp_path):
-    tools = {"bad": Tool("bad", "", {}, [], SAFE, lambda: "error: nope"),
-             "status": Tool("status", "", {}, [], SAFE, lambda: "ok")}
-    step: tuple[tuple[str, dict[str, object]], ...] = (("bad", {}), ("status", {}))
-    llm = ScriptedLLM(batch(*step), batch(*step), answer("Lukt niet."))
-    Agent(cast("LMStudio", llm), lambda q: True, Journal(tmp_path / "j.jsonl"), tools).handle("doe")
-    # only the second failure of "bad" is a repeat; the skipped status next to it never ran
-    assert [m.endswith(SAME_ANSWER) for m in _tool_messages(llm)] == [False, False, True, False]

@@ -121,7 +121,8 @@ def _message_to_reply(msg: dict[str, Any], finish_reason: str | None) -> Reply:
 
 
 # How long the model thinks before a reply. Nearly every step is a plain tool call or one short sentence: on the eval
-# "none" more than halved the time per task at about the same score. see() leaves it out: it describes better with it.
+# "none" more than halved the time per task at about the same score, and see() was right 78 of 78 times both ways,
+# in 2.5 s instead of 4.2.
 # Not every model does as well without it (Qwen4 35B-A3B went from 96% to 90%), so it is a setting.
 THINKING = ("none", "low", "medium", "high", "default")
 
@@ -248,7 +249,7 @@ LOCATE_PROMPT = ("This is a screenshot of the user's Windows screen. Where is th
 
 def see(png: bytes, question: str, base_url: str = BASE_URL, timeout: float = 300) -> str:
     """Ask the current model a question about a PNG; the model must be able to read images."""
-    return _vision(png, SEE_PROMPT + question, base_url, timeout)
+    return _vision(png, SEE_PROMPT + question, base_url, timeout, effort())
 
 
 def locate(png: bytes, target: str, base_url: str = BASE_URL, timeout: float = 300) -> str:

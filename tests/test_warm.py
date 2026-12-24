@@ -4,10 +4,12 @@ import io
 import json
 import threading
 import time
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from iris.__main__ import warm_when_loaded  # imported before conftest replaces it
 from iris.agent import SLOT_SECONDS, Agent, Journal
 from iris.llm import LMStudio, Reply
 from iris.tools import SAFE, Tool
@@ -198,3 +200,25 @@ def test_a_stuck_call_does_not_block_every_later_request(tmp_path, monkeypatch):
     assert agent.handle("doe iets") == "Klaar."  # the gate is still closed
     assert time.monotonic() - start < 2
     llm.gate.set()
+
+
+@pytest.mark.parametrize(("payload", "warmed"), [
+    ({"reachable": True, "models": [{"id": "mine", "state": "loaded"}]}, 1),
+    ({"reachable": True, "models": [{"id": "mine", "state": "not-loaded"}, {"id": "other", "state": "loaded"}]}, 0),
+    ({"reachable": True, "models": [{"id": "mine", "state": None}]}, 0),  # a server that does not say: leave it alone
+    ({"reachable": False}, 0),
+])
+def test_starting_iris_warms_a_loaded_model_and_never_loads_one(monkeypatch, payload, warmed):
+    calls = []
+    monkeypatch.setenv("IRIS_MODEL", "mine")
+    monkeypatch.setattr("iris.dashboard.lmstudio_payload", lambda: payload)
+    warm_when_loaded(cast(Agent, SimpleNamespace(warm=lambda: calls.append(1))))
+    assert len(calls) == warmed
+
+
+def test_a_broken_model_list_does_not_stop_the_start(monkeypatch):
+    def broken():
+        raise RuntimeError("no")
+
+    monkeypatch.setattr("iris.dashboard.lmstudio_payload", broken)
+    warm_when_loaded(cast(Agent, None))

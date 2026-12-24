@@ -5,6 +5,7 @@ modes (text, push-to-talk, wake-word voice session) with faked agent, LLM,
 journal, input and voice objects. No microphone, no network, no real TTS.
 """
 import json
+import queue
 import sys
 import threading
 from pathlib import Path
@@ -733,6 +734,18 @@ def test_voice_mode_wires_the_agents_early_model_work_into_the_session(tmp_path,
     session_holder["session"].on_wake()
     assert session_holder["session"].loads == holder["agent"].warmed == 1
     assert session_holder["session"].on_pause == holder["agent"].prefetch  # bound methods compare equal, not identical
+
+
+def test_starting_hands_the_agent_to_the_warm_up(tmp_path, monkeypatch):
+    holder = _install_agent(monkeypatch)
+    warmed: queue.Queue[object] = queue.Queue()
+    monkeypatch.setattr(imain, "warm_when_loaded", warmed.put)
+    monkeypatch.setattr("builtins.input", lambda *a: "quit")
+    monkeypatch.setattr(sys, "argv", ["iris", "--journal", str(tmp_path / "j.jsonl")])
+
+    imain.main()
+
+    assert warmed.get(timeout=5) is holder["agent"]
 
 
 def test_app_subcommand_delegates(monkeypatch):

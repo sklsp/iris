@@ -36,6 +36,9 @@ def _journal_in_tmp(tmp_path, monkeypatch):
     import iris.dashboard  # nor a probe of this PC's ports: tests that fake urlopen expect it to be asked
 
     monkeypatch.setattr(iris.dashboard, "_nothing_listens", lambda url, timeout=0.5: False)
+    import iris.__main__  # nor a warm-up of the model that happens to be loaded here
+
+    monkeypatch.setattr(iris.__main__, "warm_when_loaded", lambda agent: None)
     import iris.update
 
     def offline():

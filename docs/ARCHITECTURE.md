@@ -18,11 +18,16 @@ can interrupt speech even while Iris is talking.
    speech (1.8 s by default: `SILENCE_SECONDS`, set with `silence` in config.toml or IRIS_SILENCE) or a
    hard cap, faster-whisper transcribes the audio, and `_strip_wake` removes the wake phrase from the
    transcript. It transcribes at each 0.5 s pause already; when nobody spoke after the last one, that
-   transcript is the request and no second pass runs. As recording starts, `load_whisper` loads the speech model the first time and `Agent.warm` has the model server read the prompt, the tools and the
-   conversation so far (one token, thrown away), so the first request after a start or a model load does not
-   pay for that. Every model call waits until the one before it has ended (`AHEAD_SECONDS` at most): the server
-   keeps a prompt in the slot that read it, and a call sent while that slot is busy reads everything again. A dropped call counts as ended 0.25 s after its
-   connection closed (`SLOT_SECONDS`), because LM Studio needs up to 0.1 s to free the slot. The loop writes an `stt` journal line with how long recognition took.
+   transcript is the request and no second pass runs. The loop writes an `stt` journal line with how long
+   recognition took.
+
+   Two slow things happen while you speak. `load_whisper` loads the speech model the first time, and
+   `Agent.warm` has the model server read the prompt, the tools and the conversation so far (one token, thrown
+   away), so the request does not pay for that. When the model is loaded already, `warm_when_loaded` does the
+   same once as Iris starts. Every model call waits until the one before it has ended (`AHEAD_SECONDS` at most):
+   the server keeps a prompt in the slot that read it, and a call sent while that slot is busy reads everything
+   again. A dropped call counts as ended 0.25 s after its connection closed (`SLOT_SECONDS`), because LM Studio
+   needs up to 0.1 s to free the slot.
 3. **The agent loop.** The transcript goes to `Agent.handle` in `iris/agent.py`, which runs up to 30
    steps (`MAX_STEPS`). Before any model call it checks `iris/reflex.py`: a request that is exactly one of
    the fixed phrases ("what time is it", "scroll down") runs that safe tool at once and answers from its

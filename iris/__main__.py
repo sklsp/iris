@@ -20,6 +20,7 @@ python -m iris skill list      the skills Iris built; `skill export NAME` zips a
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
@@ -31,7 +32,7 @@ from pathlib import Path
 
 from iris import __version__, skills, tools
 from iris.agent import Agent, Journal, start_hold
-from iris.llm import LMStudio
+from iris.llm import LMStudio, effective_model
 from iris.voice import is_yes, speak
 
 
@@ -205,6 +206,17 @@ def log_tts(journal: Journal, ms: int | None) -> None:
         journal.log(event="tts", ms=ms)
 
 
+def warm_when_loaded(agent: Agent) -> None:
+    """Have the model read Iris's prompt at the start, so the first request does not wait for it. Only when LM Studio
+    says the model is loaded already: any request would load it, and starting Iris must not fill the GPU."""
+    from iris.dashboard import lmstudio_payload
+
+    with contextlib.suppress(Exception):  # a head start only; the first request reports what is wrong
+        models = lmstudio_payload().get("models", [])
+        if any(m["id"] == effective_model() and m["state"] == "loaded" for m in models):
+            agent.warm()
+
+
 def _main() -> None:
     """Dispatch a subcommand such as dashboard or doctor; without one, run the request loop in text, push-to-talk
     or wake-word mode."""
@@ -341,6 +353,7 @@ def _main() -> None:
     cancelled = getattr(session, "cancelled", None)  # set by the overlay's cancel button, see VoiceSession.cancel
     if cancelled is not None:
         agent.cancel = cancelled  # one flag: the agent checks it before every model and tool call
+    threading.Thread(target=warm_when_loaded, args=(agent,), daemon=True).start()
     try:
         if session is not None:
             session.__enter__()  # keep the mic open so a wake word can interrupt speech later

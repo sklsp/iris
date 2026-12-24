@@ -7,6 +7,7 @@
 - Speech recognition loads while you speak your first request instead of after it, which saves about 3 s once per start.
 - The model reads its prompt and tool list while you are still speaking: Iris starts that at the wake word, so the first request after a start, a model load or midnight waits much less or not at all.
 - When you go on talking after a pause, Iris waits until the model server has really dropped her early guess before she asks again. The new question could miss the cached prompt and then took about 8 s longer.
+- When a tool gives Iris the same answer twice in one request, she stops asking and tells you where it stands, instead of checking until she runs out of steps.
 - New setting `thinking` (`IRIS_THINKING`, and in the Settings tab): how long the model thinks before each step. `none` is the default; some models need `low` or more to pick the right tool.
 - The eval answers two calls the way the real tools do: a click on "Opslaan" fails while the Bestand menu is closed, and `calc_vram` accepts `system_status`. Waiting for a window that never comes ends in the real error.
 - "Herinner me om drie uur" is set for 15:00; Iris sometimes set it for three hours from now.

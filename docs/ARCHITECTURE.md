@@ -34,6 +34,8 @@ can interrupt speech even while Iris is talking.
    in `TOOLS`, and `Tool.tier_for` can escalate it based on the arguments. `never` is refused out loud,
    `confirm` asks first (one yes covers the other clicks in that window for the rest of the request),
    `safe` runs at once. The result goes back into the conversation and the loop continues.
+   When a call gives the same result twice in one request, a line after that result (`SAME_ANSWER`) tells the
+   model to stop asking and answer; screen calls such as scrolling only count when they failed the same way.
   5. **The answer and speech output.** The answer is printed and spoken by `speak_async`, which uses the
    best engine available: VoxCPM2 (in its own process, see `iris/voxcpm_worker.py`), Piper, Kokoro or
    Windows SAPI as the fallback. A wake word during the speech stops it (barge-in) and the next request

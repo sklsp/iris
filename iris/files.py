@@ -3,7 +3,9 @@
 import os
 import re
 import shutil
+import time
 import zipfile
+from collections import deque
 from pathlib import Path
 
 from iris import config
@@ -12,6 +14,7 @@ MAX_CHARS = 20_000
 # appended to a missing-path error so the model looks once instead of retrying the same path
 _MISSING = ("; it does not exist. Look for it once with find_files, then tell the user what you found "
             "instead of retrying.")
+FIND_SECONDS = 6.0  # how long one search may take; a home folder with 120,000 files and folders took 5.1
 _SKIP_DIRS = {"AppData", "node_modules", ".git", ".venv", "__pycache__"}
 _TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".py", ".log", ".html", ".xml", ".toml", ".ini", ".yaml"}
 
@@ -26,42 +29,42 @@ def find_files(name: str, folder: str = "") -> str:
         roots = [root0]
     else:
         roots = config.folders()
+    trash = str(_trash())
     hits: list[tuple[float, Path]] = []
-    scanned = 0
     note = ""
-    for root in roots:
-        if not root.is_dir():
+    # nearest folders first, so what lies in Documents or on the desktop is seen before the depths of some project
+    todo = deque(str(root) for root in roots if root.is_dir())  # a Path per entry doubles the time
+    deadline = time.monotonic() + FIND_SECONDS
+    while todo and len(hits) < 30:
+        if time.monotonic() > deadline:
+            note = (f"\n[stopped after {FIND_SECONDS:g} s, deeper folders were not searched; "
+                    "name a folder to look there]")
+            break
+        current = todo.popleft()
+        if current == trash:
+            continue  # never search inside Iris's trash
+        try:
+            entries = list(os.scandir(current))
+        except OSError:  # no access, or gone since it was listed
             continue
-        for dirpath, dirnames, filenames in os.walk(root):
-            current = Path(dirpath)
-            if _in_trash(current):
-                dirnames[:] = []  # never search inside Iris's trash
+        for entry in entries:
+            is_dir = entry.is_dir(follow_symlinks=False)
+            if is_dir and (entry.name.startswith(".") or entry.name in _SKIP_DIRS):
                 continue
-            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in _SKIP_DIRS]
-            scanned += len(filenames) + len(dirnames)
-            entries = (*filenames, *dirnames)
-            hits.extend((_mtime(current / e), current / e) for e in entries if q in e.lower())
-            if len(hits) >= 30:
-                note = "\n[stopped after 30 hits]"
-                break
-            if scanned >= 20_000:
-                note = "\n[stopped after scanning 20000 entries]"
-                break
-        else:
-            continue
-        break
+            if q in entry.name.lower():
+                hits.append((_mtime(Path(entry.path)), Path(entry.path)))
+            if is_dir and not getattr(entry, "is_junction", bool)():  # Python 3.12 knows a junction, which can loop
+                todo.append(entry.path)
+    if len(hits) >= 30:
+        note = "\n[stopped after 30 hits]"
     if not hits:
         return f"No files named {name} found." + note
     lines = [str(p) for _, p in sorted(hits, key=lambda h: h[0], reverse=True)]
     return "\n".join(lines[:30]) + note
 
 
-def _in_trash(p: Path) -> bool:
-    try:
-        trash = Path(os.environ.get("IRIS_TRASH_DIR", "~/.iris/trash")).expanduser().resolve()
-        return p.resolve() == trash
-    except OSError:
-        return False
+def _trash() -> Path:
+    return Path(os.environ.get("IRIS_TRASH_DIR", "~/.iris/trash")).expanduser().absolute()
 
 
 def _mtime(p: Path) -> float:

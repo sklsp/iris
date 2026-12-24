@@ -103,14 +103,33 @@ def test_find_files_stops_after_30_hits_and_lists_newest_first(tmp_path, monkeyp
     assert lines[-1] == "[stopped after 30 hits]"
 
 
-def test_find_files_stops_after_scanning_20000_entries(tmp_path, monkeypatch):
-    _home(tmp_path, monkeypatch)
+def test_find_files_stops_on_time_and_says_deeper_folders_were_not_searched(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    (home / "a" / "deep").mkdir(parents=True)
+    (home / "a" / "deep" / "budget.xlsx").write_bytes(b"x")
+    (home / "z").mkdir()
+    (home / "z" / "budget.txt").write_bytes(b"x")
+    ticks = iter([0.0, 1.0, 2.0, 3.0, 99.0])  # the start, then the home folder, a and z; time is up before a/deep
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+    assert files.find_files("budget").splitlines() == [
+        str(home / "z" / "budget.txt"),  # nearest folders first
+        "[stopped after 6 s, deeper folders were not searched; name a folder to look there]"]
 
-    def walk(root):
-        yield (str(root), [], [f"n{i:05d}.dat" for i in range(20_000)])
 
-    monkeypatch.setattr(os, "walk", walk)
-    assert files.find_files("zzz") == "No files named zzz found.\n[stopped after scanning 20000 entries]"
+def test_find_files_goes_on_past_a_folder_it_may_not_open(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    (home / "dicht").mkdir()
+    (home / "open").mkdir()
+    (home / "open" / "budget.txt").write_bytes(b"x")
+    real = os.scandir
+
+    def scandir(path):
+        if Path(path).name == "dicht":
+            raise PermissionError("access denied")
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert files.find_files("budget") == str(home / "open" / "budget.txt")
 
 
 def test_find_files_skips_configured_folders_that_are_not_directories(tmp_path, monkeypatch):
@@ -122,14 +141,6 @@ def test_find_files_skips_configured_folders_that_are_not_directories(tmp_path, 
     stray.write_text("x", encoding="utf-8")
     _cfg(tmp_path, monkeypatch, f'folders = ["{stray.as_posix()}", "{work.as_posix()}"]\n')
     assert str(work / "deep" / "budget.xlsx") in files.find_files("budget").splitlines()
-
-
-def test_in_trash_is_false_when_resolving_fails(tmp_path, monkeypatch):
-    def broken(self):
-        raise OSError("access denied")
-
-    monkeypatch.setattr(Path, "resolve", broken)
-    assert files._in_trash(tmp_path / "x") is False
 
 
 def test_mtime_is_zero_when_stat_fails(tmp_path):

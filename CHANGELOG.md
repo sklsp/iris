@@ -5,6 +5,7 @@
 - Iris transcribes a request once instead of twice when you do not go on after a pause: about 0.4 s faster on a GPU and 4 s on a PC without one.
 - Bold and code marks in an answer are no longer read out loud.
 - Speech recognition loads while you speak your first request instead of after it, which saves about 3 s once per start.
+- When the model is already loaded in LM Studio, it reads its prompt as Iris starts, so even the first request is fast. Starting Iris never loads a model.
 - The model reads its prompt and tool list while you are still speaking: Iris starts that at the wake word, so the first request after a start, a model load or midnight waits much less or not at all.
 - When you go on talking after a pause, Iris waits until the model server has really dropped her early guess before she asks again. The new question could miss the cached prompt and then took about 8 s longer.
 - When a tool gives Iris the same answer twice in one request, she stops asking and tells you where it stands, instead of checking until she runs out of steps.

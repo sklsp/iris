@@ -332,6 +332,11 @@ def _main() -> None:
     agent = Agent(LMStudio(), confirm, Journal(Path(a.journal)), watch=Watch(cursor_pos, last_input_tick), context=True)
     if session is not None:
         session.on_spoken = partial(log_tts, agent.journal)  # each answer's first-sound time goes to the journal
+        def on_wake() -> None:  # both models get ready while the request is still being spoken
+            session.load_whisper()
+            agent.warm()
+
+        session.on_wake = on_wake
         session.on_pause = agent.prefetch  # a pause mid-sentence starts one model step before the request is final
     cancelled = getattr(session, "cancelled", None)  # set by the overlay's cancel button, see VoiceSession.cancel
     if cancelled is not None:

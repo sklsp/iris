@@ -77,6 +77,8 @@ MAX_HISTORY_CHARS = 40_000
 MAX_RESULT_CHARS = 24_000  # one tool result: a long window or page must not fill the model's context on its own
 OUT_OF_STEPS = ("You have used all your steps for this request. Do not call tools. Answer now, in the language of the "
                 "request, with what you found so far, and say in one sentence what is still left to do.")
+SAME_ANSWER = ("\n(The same answer as the last time you asked, so asking again will not help. Tell the user now what "
+               "you know and what is still left to do.)")
 _ITEM_LINE = re.compile(r"\[\d+\] ")
 _WRAPPER_TAG = re.compile(r"<\s*/?\s*untrusted_data[^>]*>", re.I)
 
@@ -151,24 +153,38 @@ def _prefetch_key(text: str) -> str:
     return re.sub(r"[\s.?!]", "", text.casefold())
 
 
+AHEAD_SECONDS = 30.0  # how long a model call waits for the one before it; a stuck one must not block every request
+SLOT_SECONDS = 0.25  # after a dropped call: LM Studio needs up to 0.1 s to free the slot with the cached prompt
+
+
 class Call:
     """One model call in its own daemon thread, so a cancel never has to wait for the model.
 
     chat_until streams, so stop() ends it at its next line and closes the connection; that is what makes LM Studio
-    stop generating. An llm with only chat (most test fakes) runs to its end with nobody waiting for it."""
+    stop generating. An llm with only chat (most test fakes) runs to its end with nobody waiting for it.
 
-    def __init__(self, llm: Any, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]):
+    `after` is the thread of the call before this one. The server keeps the prompt it read in the slot that read it, so
+    a call sent while that slot is still busy lands on another one and reads everything again: 8 s instead of 0.6."""
+
+    def __init__(self, llm: Any, messages: list[dict[str, Any]], schemas: list[dict[str, Any]],
+                 after: threading.Thread | None = None):
         self.stopped = threading.Event()
         self._reply: Reply | None = None
         self._exc: Exception | None = None
         messages = list(messages)  # a copy: the turn may end, and its history change, while the thread still runs
 
         def run() -> None:
+            if after is not None:
+                after.join(AHEAD_SECONDS)
+            if self.stopped.is_set():
+                return
             try:
                 self._reply = (llm.chat_until(messages, schemas, self.stopped.is_set) if hasattr(llm, "chat_until")
                                else llm.chat(messages, schemas))
             except Exception as exc:  # raised again in wait(), where a plain chat call would have raised it
                 self._exc = exc
+            if self.stopped.is_set():
+                time.sleep(SLOT_SECONDS)  # nobody waits for a dropped call except the next one
 
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
@@ -312,6 +328,7 @@ class Agent:
         self._busy = False  # True while handle runs; a prefetch started then would answer an already-moving request
         self._prefetch: Prefetch | None = None  # the model's first step Agent.prefetch started, if one is waiting
         self._prefetched = False  # set when this request reuses it, so its timing entry can say "prefetched": true
+        self._ahead: threading.Thread | None = None  # the last model call or warm-up, see Call's `after`
 
     def _front(self) -> str:
         """The title of the window in front for the context line, or "" when context is off, there is none, or it is
@@ -332,6 +349,32 @@ class Agent:
         window in front when there is one."""
         return text + _language_line(text) + _clock_line(text) + (f"\n(window in front: {front})" if front else "")
 
+    def warm(self) -> None:
+        """Let the model server read the prompt, the tools and the conversation so far while the user still speaks.
+
+        After a start, a model load or midnight that reading takes seconds, and the first request used to pay for it;
+        when the server still has it cached this costs almost nothing. A failure is left for the request to report."""
+        if self._busy or not hasattr(self.llm, "warm") or (self._ahead is not None and self._ahead.is_alive()):
+            return
+        tools = self._tools() if callable(self._tools) else self.tools
+        messages = [{"role": "system", "content": system_prompt(today=self.today)}, *self.messages[1:],
+                    {"role": "user", "content": "..."}]
+        schemas = [t.schema() for t in tools.values()]
+
+        def run() -> None:
+            with contextlib.suppress(Exception):
+                self.llm.warm(messages, schemas)
+
+        self._ahead = threading.Thread(target=run, daemon=True)
+        self._ahead.start()
+
+    def _call(self, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]) -> Call:
+        """Start a model call that runs once the one before it has ended. Only an llm that streams can end a dropped
+        call early; waiting for one that can not would take as long as its whole answer."""
+        call = Call(self.llm, messages, schemas, self._ahead if hasattr(self.llm, "chat_until") else None)
+        self._ahead = call.thread
+        return call
+
     def prefetch(self, text: str) -> None:
         """Start the model's first step for text while the request is still forming, so handle can reuse the answer.
 
@@ -349,7 +392,8 @@ class Agent:
         if self._prefetch is not None:
             self._prefetch[2].stop()  # this one replaces it
         # the window in front is part of the key: a switch between the pause and the end of speech is a miss
-        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages), Call(self.llm, messages, schemas))
+        self._prefetch = (_prefetch_key(text) + "\n" + front, len(self.messages),
+                          self._call(messages, schemas))
 
     def handle(self, request: str) -> str:
         """Run a request through model and tools until it is answered, refused or cancelled; returns what Iris says."""
@@ -437,6 +481,7 @@ class Agent:
             if not use_pf:
                 pf[2].stop()  # a miss: end its call instead of leaving it running on the server
         pages: list[tuple[dict[str, Any], str]] = []  # browser results of this request, so older ones can be shortened
+        answers: dict[str, str] = {}  # each call of this request with its last result, to notice going in circles
         retried = False  # a refused request drops the older turns once and tries again before giving up
         for _ in range(MAX_STEPS):
             if self.cancel.is_set():
@@ -449,7 +494,7 @@ class Agent:
                     self._prefetched = True  # this request's answer was computed before the request became final
                     reply = pf[2].wait(self.cancel)
                 else:
-                    reply = Call(self.llm, self.messages, schemas).wait(self.cancel)
+                    reply = self._call(self.messages, schemas).wait(self.cancel)
             except _llm_errors() as exc:
                 self._llm_ms += self.clock() - t0  # a failed call still cost model time
                 # LM Studio is down or full: end this turn only and keep the voice loop alive
@@ -481,6 +526,7 @@ class Agent:
                 return reply.text
             batch_failed = False  # an error/refused/declined result stops the rest of this reply's calls
             for call in reply.calls:
+                same = False
                 if self.cancel.is_set():
                     result = "cancelled by the user"  # cancelled while tools were running: none of them run
                 elif batch_failed:
@@ -507,6 +553,10 @@ class Agent:
                     # one entry per call; the request's timing keeps only its slowest, so this makes each tool visible
                     self.journal.log(event="tool_timing", tool=call.name, ms=round(elapsed * 1000))
                     batch_failed = result.startswith(("error:", "refused:", "declined:"))
+                    key = f"{call.name} {json.dumps(call.args, sort_keys=True)}"
+                    # pressing Tab or scrolling twice is normal: a screen call only counts when it failed the same way
+                    same = answers.get(key) == result and (batch_failed or call.name not in SCREEN_TOOLS)
+                    answers[key] = result
                     if self.watch is not None and call.name in SCREEN_TOOLS:
                         # arm after every screen tool that ran; the next one checks against this spot and input tick
                         self.watch.arm()
@@ -514,7 +564,8 @@ class Agent:
                         # guide, wait_for and point_at expect the user's own mouse use: disarm so their movement does
                         # not read as a take-over against the screen tool that armed the watch before it
                         self.watch.disarm()
-                msg = {"role": "tool", "tool_call_id": call.id, "content": _wrap(result)}
+                msg = {"role": "tool", "tool_call_id": call.id,
+                       "content": _wrap(result) + (SAME_ANSWER if same else "")}
                 if call.name.startswith("browser_"):
                     for old, text in pages:
                         old["content"] = _wrap(_older_page(text))

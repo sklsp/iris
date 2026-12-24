@@ -101,3 +101,10 @@ def test_see_keeps_thinking(server, monkeypatch):
     server["text"] = "A red circle."
     assert llm.see(b"PNG", "what is it?", server["url"], 5) == "A red circle."
     assert "reasoning_effort" not in server["bodies"][0]
+
+
+@pytest.mark.parametrize(("setting", "sent"), [("low", "low"), ("HIGH", "high"), ("default", None), ("loads", "none")])
+def test_the_thinking_setting_decides_what_is_sent(server, monkeypatch, setting, sent):
+    monkeypatch.setenv("IRIS_THINKING", setting)
+    llm.LMStudio(server["url"], "m", 5).chat([], [])
+    assert server["bodies"][0].get("reasoning_effort") == sent

@@ -8,6 +8,7 @@ import json
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -38,8 +39,12 @@ class FakeAgent:
         self.journal = journal
         self.requests = []
         self.confirmed = []
+        self.warmed = 0
         self.prefetched = []  # Agent.prefetch records what the session hands it at a pause
         self.ask_confirm = False  # tests set this to exercise the confirm callback
+
+    def warm(self) -> None:
+        self.warmed += 1
 
     def prefetch(self, text: str) -> None:
         self.prefetched.append(text)
@@ -102,12 +107,17 @@ class FakeSession:
 
     def __init__(self, script):
         self.script = list(script)
-        self.on_pause = None  # _main wires this to Agent.prefetch, see the wiring test below
+        self.on_wake: Any = None
+        self.on_pause = None  # _main wires these, see the wiring test
+        self.loads = 0
         self.async_said = []
         self.async_panels = []
         self.blocking_said = []
         self.entered = 0
         self.exited = 0
+
+    def load_whisper(self):
+        self.loads += 1
 
     def next_request(self):
         return self.script.pop(0)
@@ -704,8 +714,9 @@ def test_a_request_cancelled_from_the_overlay_is_not_spoken(tmp_path, monkeypatc
     assert session.async_said == ["Ready.", "answer:hoe laat is het"]
 
 
-def test_voice_mode_wires_the_agents_prefetch_into_the_session(tmp_path, monkeypatch):
-    """The session's on_pause is the agent's prefetch: a pause mid-sentence starts one model step early."""
+def test_voice_mode_wires_the_agents_early_model_work_into_the_session(tmp_path, monkeypatch):
+    """The session's on_wake gets both models ready while the user speaks, and its on_pause is the agent's prefetch: a
+    pause mid-sentence starts one model step early."""
     holder = _install_agent(monkeypatch)
     session_holder = {}
 
@@ -719,6 +730,8 @@ def test_voice_mode_wires_the_agents_prefetch_into_the_session(tmp_path, monkeyp
 
     imain.main()
 
+    session_holder["session"].on_wake()
+    assert session_holder["session"].loads == holder["agent"].warmed == 1
     assert session_holder["session"].on_pause == holder["agent"].prefetch  # bound methods compare equal, not identical
 
 

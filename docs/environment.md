@@ -4,6 +4,7 @@
 |---|---|---|
 | `IRIS_LLM_URL` | `http://127.0.0.1:1234/v1` | LM Studio endpoint |
 | `IRIS_MODEL` | `qwen3.8-27b` | model name to request |
+| `IRIS_THINKING` | `none` | how long the model thinks before each step: `none`, `low`, `medium`, `high`, or `default` to leave it to the model |
 | `IRIS_WHISPER` | `large-v3-turbo` on a GPU, `small` on the CPU | faster-whisper model |
 | `IRIS_WHISPER_DEVICE` | automatic | `cpu` or `cuda` to force one |
 | `IRIS_WHISPER_GPU` | `0` | which GPU Whisper uses, numbered as nvidia-smi shows them |

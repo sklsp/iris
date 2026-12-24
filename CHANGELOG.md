@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Iris transcribes a request once instead of twice when you do not go on after a pause: about 0.4 s faster on a GPU and 4 s on a PC without one.
+- Bold and code marks in an answer are no longer read out loud.
+- Speech recognition loads while you speak your first request instead of after it, which saves about 3 s once per start.
+- The model reads its prompt and tool list while you are still speaking: Iris starts that at the wake word, so the first request after a start, a model load or midnight no longer waits for it.
+- When you go on talking after a pause, Iris waits until the model server has really dropped her early guess before she asks again. The new question used to miss the cached prompt and took about 8 s longer.
+- New setting `thinking` (`IRIS_THINKING`, and in the Settings tab): how long the model thinks before each step. `none` is the default; some models need `low` or more to pick the right tool.
+- When a tool gives Iris the same answer twice in one request, she stops asking and tells you where it stands, instead of checking until she runs out of steps.
+- `system_status` also says how much video memory is free on each GPU.
+- The eval answers two calls the way the real tools do: a click on "Opslaan" fails while the Bestand menu is closed, and `calc_vram` accepts `system_status`. Waiting for a window that never comes ends in the real error.
 - "Herinner me om drie uur" is set for 15:00; Iris sometimes set it for three hours from now.
 - Iris answers faster: it asks the model not to think before each step (`reasoning_effort: "none"`), also when it looks for a spot on the screen. A model server that does not know the field is asked again without it; describing the screen still lets the model think.
 - `python tools/locatebench.py` measures how often and how fast your model finds the right spot on three drawn screens, and how often it invents one.

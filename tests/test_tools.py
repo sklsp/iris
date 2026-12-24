@@ -80,17 +80,56 @@ def test_focus_window(fake_window):
     assert fake_window.focus_calls == 1
 
 
-def test_missing_window_error_tells_the_model_to_stop_retrying(monkeypatch):
-    class EmptyDesktop:
-        def windows(self):
-            return []
+@pytest.fixture
+def titles(monkeypatch):
+    """A desktop with these windows open; the test fills the list."""
+    open_now: list[str] = []
+    monkeypatch.setattr(tools, "_windows", lambda: [SimpleNamespace(window_text=lambda t=t: t) for t in open_now])
+    return open_now
 
-    monkeypatch.setattr(tools, "_desktop", lambda: EmptyDesktop())
+
+@pytest.mark.parametrize(("open_now", "listed"), [
+    ([], "nothing"), (["Verkenner", " ", "Agenda - Google Chrome"], "Verkenner; Agenda - Google Chrome")])
+def test_missing_window_error_says_what_is_open_and_to_stop_retrying(titles, open_now, listed):
+    titles.extend(open_now)
     with pytest.raises(LookupError) as exc:
         tools.focus_window("Spotify")
     assert str(exc.value) == (
-        "no window whose title contains 'Spotify'; it is not open now. Call list_windows once to check, "
-        "then tell the user instead of retrying.")
+        f"no window whose title contains 'Spotify' is open. Open now: {listed}. Tell the user instead of retrying, "
+        "unless one of these is the window they mean.")
+
+
+@pytest.mark.parametrize(("asked", "open_now", "found"), [
+    ("Kladblok", ["Verkenner", "Untitled - Notepad"], "Untitled - Notepad"),  # Dutch words, English Windows
+    ("Notepad", ["Naamloos - Kladblok"], "Naamloos - Kladblok"),
+    ("Bloc-notes", ["Unbenannt - Editor"], "Unbenannt - Editor"),
+    ("rekenmachine", ["Calculator"], "Calculator"),
+    ("lijst - Kladblok", ["brief - Notepad", "lijst - Notepad"], "lijst - Notepad"),
+    ("lijst - Kladblok", ["brief - Notepad"], None),
+    ("Kladblok", ["Registry Editor", "Notepad tips - Google Chrome"], None),  # other apps with such a word in the title
+    ("Kladblok", ["a - Notepad", "b - Kladblok"], "b - Kladblok"),  # the name as given comes first
+    ("lijst.txt", ["lijst - Notepad"], "lijst - Notepad"),  # Windows hides extensions
+    ("lijst.txt", ["lijst - Notepad", "lijst.txt - Notepad"], "lijst.txt - Notepad"),
+    ("bol.com", ["Verkenner"], None),
+])
+def test_a_window_is_found_by_the_name_people_use(titles, asked, open_now, found):
+    titles.extend(open_now)
+    if found is None:
+        with pytest.raises(LookupError):
+            tools._window(asked)
+    else:
+        assert tools._window(asked).window_text() == found
+        assert tools._wait_hit(asked, "") == (found, "")
+
+
+@pytest.mark.parametrize(("asked", "started"), [
+    ("Kladblok", "notepad"), ("Rechner", "calc"), ("instellingen", "ms-settings:"), ("winword", "winword")])
+def test_open_app_knows_windows_apps_by_their_name_in_any_language(monkeypatch, asked, started):
+    opened: list[str] = []
+    monkeypatch.setattr(tools, "_start_menu_folders", list)
+    monkeypatch.setattr(os, "startfile", opened.append)
+    tools.open_app(asked)
+    assert opened == [started]
 
 
 def test_focus_window_description_says_not_open_is_not_retried():
@@ -371,6 +410,12 @@ def test_comfy_status_when_not_running(monkeypatch):
         raise urllib.error.URLError("refused")
 
     monkeypatch.setattr(tools, "_get_json", fake)
+    assert tools.comfy_status() == "ComfyUI is not running."
+
+
+def test_comfy_status_probes_the_port_before_a_slow_request(monkeypatch):
+    monkeypatch.setattr("iris.dashboard._nothing_listens", lambda url: url == "http://127.0.0.1:8188")
+    monkeypatch.setattr(tools, "_get_json", lambda url: pytest.fail("asked a closed port"))
     assert tools.comfy_status() == "ComfyUI is not running."
 
 

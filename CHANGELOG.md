@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Iris finds Windows' own apps by their name in any of her five languages: "Kladblok" is the window that English Windows calls Notepad, and "open de rekenmachine" opens Calculator. A document is found by its file name too when Windows hides the extension.
+- `find_files` searches the nearest folders first and stops after 6 s instead of after 20,000 files and folders, so it no longer misses a file in Documents because an earlier folder was large.
+- A web search no longer waits up to a minute each time for a browser question nobody answers: it asks for 20 s once and uses DuckDuckGo's own page for the next two minutes.
+- The first web request after a start failed when nothing else had used the network yet ("no place called Rotterdam").
+- Asking for ComfyUI's status takes half a second instead of two when it is not running.
+- When a window is not open, the answer to the model lists what is open, so it does not have to ask.
 - Iris transcribes a request once instead of twice when you do not go on after a pause: about 0.4 s faster on a GPU and 4 s on a PC without one.
 - Bold and code marks in an answer are no longer read out loud.
 - Speech recognition loads while you speak your first request instead of after it, which saves about 3 s once per start.

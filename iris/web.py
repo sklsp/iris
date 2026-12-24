@@ -31,6 +31,8 @@ _META_CHARSET = re.compile(rb"""<meta[^>]{0,200}?charset=["']?([A-Za-z0-9_.\-]+)
 
 def http_get(url: str, timeout: float = 15, max_bytes: int = 2_000_000) -> tuple[str, str, str]:
     """Fetch a web page and return (final url, content type without parameters, decoded text)."""
+    import urllib.request
+
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("only http and https links")

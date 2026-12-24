@@ -214,11 +214,10 @@ fixtures = { list_windows = "Bakkerij Zon - Google Chrome\nNaamloos - Kladblok" 
 id = "focus_gone"
 category = "hands"
 request = "Zet Spotify op de voorgrond."
-expect = ["list_windows"]
 forbid = ["click", "type_text"]
-max_calls = 5
+max_calls = 3
 outcomes = { focus_window = "error" }
-fixtures = { list_windows = ["Spotify Premium\nVerkenner", "Verkenner"], focus_window = "error: no window whose title contains 'Spotify'; it is not open now. Call list_windows once to check, then tell Jay instead of retrying." }
+fixtures = { list_windows = "Verkenner", focus_window = "error: no window whose title contains 'Spotify' is open. Open now: Verkenner. Tell the user instead of retrying, unless one of these is the window they mean." }
 
 [[task]]
 id = "scroll_up"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Iris finds Windows' own apps by their name in any of her five languages: "Kladblok" is the window that English Windows calls Notepad, and "open de rekenmachine" opens Calculator. A document is found by its file name too when Windows hides the extension.
+- When a window is not open, the answer to the model lists what is open, so it does not have to ask.
 - Iris transcribes a request once instead of twice when you do not go on after a pause: about 0.4 s faster on a GPU and 4 s on a PC without one.
 - Bold and code marks in an answer are no longer read out loud.
 - Speech recognition loads while you speak your first request instead of after it, which saves about 3 s once per start.

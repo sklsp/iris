@@ -460,13 +460,41 @@ def list_windows() -> str:
     return "\n".join(titles) or "(no windows)"
 
 
+# Windows names its own apps in the language of Windows, people in their own: "Kladblok" is "Notepad" on an English PC.
+# The key starts the app on any of them.
+_WINDOWS_APPS = {
+    "notepad": ("notepad", "kladblok", "editor", "bloc-notes", "bloc de notas"),
+    "calc": ("calculator", "rekenmachine", "rechner", "calculatrice", "calculadora"),
+    "explorer": ("file explorer", "verkenner", "explorer", "explorateur de fichiers", "explorador de archivos"),
+    "ms-settings:": ("settings", "instellingen", "einstellungen", "paramètres", "configuración"),
+    "taskmgr": ("task manager", "taakbeheer", "task-manager", "gestionnaire des tâches", "administrador de tareas"),
+    "snippingtool": ("snipping tool", "knipprogramma", "snipping-tool", "outil capture d'écran", "recortes"),
+}
+
+
+def _matching(title: str) -> list[Any]:
+    """The open windows a title means: those that contain it; else the same Windows app under its name in another
+    language; else the document without its extension, which Windows hides by default."""
+    wins = [(w, w.window_text().lower()) for w in _windows()]
+    t = title.lower().strip()
+    found = [w for w, text in wins if t in text]
+    if found:
+        return found
+    document, _, app = t.rpartition(" - ")
+    names = next((names for names in _WINDOWS_APPS.values() if app in names), ())
+    # the whole name at the end of the title: "Registry Editor" is not the German Notepad
+    found = [w for w, text in wins if text.rpartition(" - ")[2] in names and document in text]
+    if found or not re.search(r"\w\.\w{2,4}$", t):
+        return found
+    return [w for w, text in wins if t.rpartition(".")[0] in text]
+
+
 def _window(title: str) -> Any:
-    t = title.lower()
-    wins = [w for w in _windows() if t in w.window_text().lower()]
+    wins = _matching(title)
     if not wins:
-        raise LookupError(
-            f"no window whose title contains {title!r}; it is not open now. Call list_windows once to check, "
-            f"then tell the user instead of retrying.")
+        open_now = "; ".join(w.window_text()[:60] for w in _windows() if w.window_text().strip()) or "nothing"
+        raise LookupError(f"no window whose title contains {title!r} is open. Open now: {open_now[:800]}. Tell the "
+                          "user instead of retrying, unless one of these is the window they mean.")
     return wins[0]
 
 
@@ -714,7 +742,8 @@ def open_app(name: str) -> str:
     if match is not None:
         os.startfile(str(match))  # the Start menu shortcut for this name
         return f"started {match.stem}"
-    os.startfile(name)  # ShellExecute: app names on PATH/App Paths, ms-settings: URIs, files
+    known = next((start for start, names in _WINDOWS_APPS.items() if name.lower().strip() in names), name)
+    os.startfile(known)  # ShellExecute: app names on PATH/App Paths, ms-settings: URIs, files
     return f"started {name!r}"
 
 
@@ -742,9 +771,7 @@ def _wait_hit(window: str, text: str) -> tuple[str, str] | None:
     """The full title and read of the first window whose title contains `window` and whose read holds `text` (both
     case-insensitive); None when it is not there yet. A window that vanishes between listing and reading counts as
     not there yet, so the next poll looks again."""
-    for w in _windows():
-        if window.lower() not in w.window_text().lower():
-            continue
+    for w in _matching(window):
         if not text:
             return w.window_text(), ""
         try:

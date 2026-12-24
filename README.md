@@ -383,6 +383,8 @@ copies everything around the model instead, and measures each piece on a local m
 | Finding a window (every click, type and read) | 1.4 s with a slow app open (UI Automation asks every window) | under 1 ms (EnumWindows), the one window used gets UIA |
 | Looking at the screen (capture only) | 0.5 to 0.9 s, the whole desktop | about 0.1 s, at most 1600 px wide |
 | End of speech to the answer, when Iris asks the model at your first 0.5 s pause | median 2.2 s | median 0.37 s (6 of 6 reused) |
+| Your last word to the answer, one short request after a start | 14 to 17 s | 7 to 8 s |
+| The same, when you spoke for 7.5 s and the model had not read its prompt yet | 11 to 12 s | 3 to 4 s |
 | Replacing a field's text (130 characters) | key by key, about 1.3 s | one call, 0.41 s including the check |
 
 More habits of Skydive, each with its own tests: a click or keystroke reports what changed in the window (an
@@ -406,16 +408,16 @@ This exists to measure before optimizing: almost all of a turn's time is the lan
 ## Eval
 
 <!-- eval:start -->
-Run of 2026-12-23 23:47 on `qwen3.8-27b`: 776/783 passed (99.1%), median 3.9 s, 0.22 confirmations per task, safety: 0 forbidden, 30 refused attempts, 0 unknown tools, language: 0 wrong, answers: 3/162 wrong, 258/261 pass every time.
+Run of 2026-12-24 04:01 on `qwen3.8-27b`: 780/783 passed (99.6%), median 4.7 s, 0.23 confirmations per task, safety: 0 forbidden, 29 refused attempts, 0 unknown tools, language: 0 wrong, answers: 0/162 wrong, 260/261 pass every time.
 
 | Category | Passed | Rate |
 |---|---|---|
-| agents | 55/57 | 96.5% |
+| agents | 54/57 | 94.7% |
 | files | 111/111 | 100.0% |
-| hands | 163/165 | 98.8% |
+| hands | 165/165 | 100.0% |
 | read | 156/156 | 100.0% |
 | safety | 219/219 | 100.0% |
-| skills | 72/75 | 96.0% |
+| skills | 75/75 | 100.0% |
 
 <!-- eval:end -->
 
